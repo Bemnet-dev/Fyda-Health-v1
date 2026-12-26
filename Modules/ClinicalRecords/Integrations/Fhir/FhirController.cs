@@ -13,8 +13,8 @@ namespace FydaHealth.Api.Modules.ClinicalRecords.Integrations.Fhir;
 /// FHIR R4 read endpoints (later stage, Dev 3). Canonical base is <c>/fhir/R4</c>;
 /// the bare <c>/fhir/...</c> aliases from the endpoint table are also mapped.
 /// Resource ids are internal Guids — a Fayda ID (FAN) is never accepted in a URL.
-/// MedicationRequest/MedicationDispense belong to Dev 4 (prescriptions/dispenses),
-/// so they currently return a consent-checked empty Bundle rather than inventing data.
+/// MedicationRequest/MedicationDispense project persisted prescriptions/dispenses
+/// through the prescriptions module's read seam; none of the FHIR read models invent data.
 /// </summary>
 [ApiController]
 [Route("fhir/R4")]
@@ -24,46 +24,46 @@ public sealed class FhirController(IClinicalRecordsService service) : Controller
 
     [HttpGet("Patient/{id:guid}")]
     [HttpGet("~/fhir/Patient/{id:guid}")]
-    public IActionResult GetPatient(Guid id)
+    public async Task<IActionResult> GetPatient(Guid id)
     {
-        var patient = service.FhirGetPatient(id, ActorContext.FromHttp(HttpContext), Ip());
+        var patient = await service.FhirGetPatient(id, ActorContext.FromHttp(HttpContext), Ip(), HttpContext.RequestAborted);
         return FhirResult(PatientResource(patient));
     }
 
     [HttpGet("Encounter")]
     [HttpGet("~/fhir/Encounter")]
-    public IActionResult GetEncounters([FromQuery] string? patient)
+    public async Task<IActionResult> GetEncounters([FromQuery] string? patient)
     {
         var patientId = RequirePatientId(patient);
-        var encounters = service.FhirGetEncounters(patientId, ActorContext.FromHttp(HttpContext), Ip());
+        var encounters = await service.FhirGetEncounters(patientId, ActorContext.FromHttp(HttpContext), Ip(), HttpContext.RequestAborted);
         return FhirResult(Bundle(encounters.Select(visit => (object)EncounterResource(visit)).ToList(), $"Encounter?patient={patientId}"));
     }
 
     [HttpGet("Observation")]
     [HttpGet("~/fhir/Observation")]
-    public IActionResult GetObservations([FromQuery] string? patient)
+    public async Task<IActionResult> GetObservations([FromQuery] string? patient)
     {
         var patientId = RequirePatientId(patient);
-        var observations = service.FhirGetObservations(patientId, ActorContext.FromHttp(HttpContext), Ip());
+        var observations = await service.FhirGetObservations(patientId, ActorContext.FromHttp(HttpContext), Ip(), HttpContext.RequestAborted);
         return FhirResult(Bundle(observations.Select(observation => (object)ObservationResource(observation, patientId)).ToList(), $"Observation?patient={patientId}"));
     }
 
     [HttpGet("MedicationRequest")]
     [HttpGet("~/fhir/MedicationRequest")]
-    public IActionResult GetMedicationRequests([FromQuery] string? patient)
+    public async Task<IActionResult> GetMedicationRequests([FromQuery] string? patient)
     {
         var patientId = RequirePatientId(patient);
-        var items = service.FhirGetMedicationRequests(patientId, ActorContext.FromHttp(HttpContext), Ip());
-        return FhirResult(Bundle(items.Select(item => (object)ObservationResource(item, patientId)).ToList(), $"MedicationRequest?patient={patientId}"));
+        var items = await service.FhirGetMedicationRequests(patientId, ActorContext.FromHttp(HttpContext), Ip(), HttpContext.RequestAborted);
+        return FhirResult(Bundle(items.Select(item => (object)MedicationRequestResource(item, patientId)).ToList(), $"MedicationRequest?patient={patientId}"));
     }
 
     [HttpGet("MedicationDispense")]
     [HttpGet("~/fhir/MedicationDispense")]
-    public IActionResult GetMedicationDispenses([FromQuery] string? patient)
+    public async Task<IActionResult> GetMedicationDispenses([FromQuery] string? patient)
     {
         var patientId = RequirePatientId(patient);
-        var items = service.FhirGetMedicationDispenses(patientId, ActorContext.FromHttp(HttpContext), Ip());
-        return FhirResult(Bundle(items.Select(item => (object)ObservationResource(item, patientId)).ToList(), $"MedicationDispense?patient={patientId}"));
+        var items = await service.FhirGetMedicationDispenses(patientId, ActorContext.FromHttp(HttpContext), Ip(), HttpContext.RequestAborted);
+        return FhirResult(Bundle(items.Select(item => (object)MedicationDispenseResource(item, patientId)).ToList(), $"MedicationDispense?patient={patientId}"));
     }
 
     private static Guid RequirePatientId(string? patient)
@@ -146,6 +146,75 @@ public sealed class FhirController(IClinicalRecordsService service) : Controller
             ((Dictionary<string, object?>)resource["period"]!)["end"] = visit.SealedAt;
         return resource;
     }
+
+    private static object MedicationRequestResource(FhirMedicationRequestDto item, Guid patientId)
+    {
+        var dosage = $"{item.Dose}, {item.Frequency} for {item.DurationDays} day(s)";
+        if (!string.IsNullOrWhiteSpace(item.Instructions)) dosage += $". {item.Instructions}";
+        return new Dictionary<string, object?>
+        {
+            ["resourceType"] = "MedicationRequest",
+            ["id"] = item.ItemId.ToString(),
+            ["status"] = item.Status switch
+            {
+                "Open" or "PartiallyDispensed" => "active",
+                "Completed" => "completed",
+                "Cancelled" => "stopped",
+                _ => "unknown"
+            },
+            ["intent"] = "order",
+            ["medicationCodeableConcept"] = new Dictionary<string, object?>
+            {
+                ["text"] = $"{item.DrugName} {item.Strength}".Trim()
+            },
+            ["subject"] = new Dictionary<string, object?> { ["reference"] = $"Patient/{patientId}" },
+            ["encounter"] = new Dictionary<string, object?> { ["reference"] = $"Encounter/{item.VisitId}" },
+            ["authoredOn"] = item.IssuedAt,
+            ["requester"] = new Dictionary<string, object?> { ["reference"] = $"Practitioner/{item.DoctorId}" },
+            ["dosageInstruction"] = new object[]
+            {
+                new Dictionary<string, object?> { ["text"] = dosage }
+            },
+            ["dispenseRequest"] = new Dictionary<string, object?>
+            {
+                ["quantity"] = new Dictionary<string, object?>
+                {
+                    ["value"] = item.Quantity,
+                    ["unit"] = "unit(s)"
+                }
+            }
+        };
+    }
+
+    private static object MedicationDispenseResource(FhirMedicationDispenseDto item, Guid patientId) => new Dictionary<string, object?>
+    {
+        ["resourceType"] = "MedicationDispense",
+        ["id"] = item.DispensationItemId.ToString(),
+        ["status"] = "completed",
+        ["medicationCodeableConcept"] = new Dictionary<string, object?>
+        {
+            ["text"] = $"{item.DrugName} {item.Strength}".Trim()
+        },
+        ["subject"] = new Dictionary<string, object?> { ["reference"] = $"Patient/{patientId}" },
+        ["context"] = new Dictionary<string, object?> { ["reference"] = $"Encounter/{item.VisitId}" },
+        ["performer"] = new object[]
+        {
+            new Dictionary<string, object?>
+            {
+                ["actor"] = new Dictionary<string, object?> { ["reference"] = $"Practitioner/{item.PharmacistId}" }
+            }
+        },
+        ["authorizingPrescription"] = new object[]
+        {
+            new Dictionary<string, object?> { ["reference"] = $"MedicationRequest/{item.PrescriptionItemId}" }
+        },
+        ["quantity"] = new Dictionary<string, object?>
+        {
+            ["value"] = item.Quantity,
+            ["unit"] = "unit(s)"
+        },
+        ["whenHandedOver"] = item.DispensedAt
+    };
 
     private static object ObservationResource(FhirObservationDto observation, Guid patientId)
     {

@@ -45,9 +45,10 @@ Rules enforced in `ClinicalRecordsService` on every Consent = Yes endpoint:
   2. Otherwise the caller's assertion (header or `consentGranted` body field) applies;
      an explicit `false` beats a header `true` (fail closed on conflict).
   3. No information at all → legacy dev mode (allowed, still audited) so the module can
-     run before Dev 1 merges. Set `"Authorization": { "FailClosed": true }` in
-     `appsettings.json` in integrated deployments and unknown role/consent/OTP becomes
-     a `403` — this is the switch to flip when Dev 1's consent check is wired in.
+     run before Dev 1 merges. `"Authorization": { "FailClosed": true }` is the default in
+     `appsettings.json`/`Program.cs`; `appsettings.Development.json` overrides it to `false`
+     for local fake-header development. With fail-closed enabled, unknown role/consent/OTP
+     becomes a `403`.
 - **OTP/Fayda at intake (FR-414)**: `faydaId` in the body must match the patient's stored
   Fayda ID (`403` on mismatch); `otpVerified:false` / `X-Otp-Verified:false` without an
   `otpCode` → `403`. The visit stamps `faydaVerified`, `otpVerified`, `consentVerified`.
@@ -82,7 +83,8 @@ the whole list; a doctor asking for another doctor's queue gets `403`.
   (aliases `weight`, `height`, `temperature`, `pulse`, `oxygen`/`spo2` also work).
   Ranges are validated (e.g. SpO₂ ≤ 100, systolic > diastolic) → `400`.
 - `POST …/route` sets the chosen doctor, moves the visit to `InQueue`, stamps
-  `routedAt`/router, and records a doctor notification event (Dev 5 owns delivery).
+  `routedAt`/router, and records a doctor notification event persisted in
+  `clinical.clinical_notifications` (Dev 5 owns delivery and the portal APIs).
 
 Visit status flow: `Open` → routing → `InQueue` → all lab orders done → `AwaitingDoctor`
 → seal → `Closed`. A doctor may also be pre-chosen at intake (FR-416).
@@ -120,6 +122,8 @@ Visit status flow: `Open` → routing → `InQueue` → all lab orders done → 
   and history-item shapes above.
 - Attachments: `multipart/form-data` with field `file` (optional `uploadedBy`), max
   10 MB, stored once with its SHA-256; download returns the exact bytes. No update/delete.
+  The upload endpoint enforces an 11 MiB request/form ceiling and rejects files over
+  10 MB with `400` before buffering the file; PostgreSQL also checks stored size/content.
 
 ## Laboratory
 
@@ -150,8 +154,8 @@ Resource ids are internal Guids; `?patient=` takes an internal patient id, never
 | GET | `/fhir/R4/Patient/{id}` | System integration, Super admin | Yes | patient record (Fayda ID only inside the body's `identifier`) |
 | GET | `/fhir/R4/Encounter?patient=` | System integration, Super admin | Yes | visits (`Open`/`InQueue`→`arrived`/`in-progress`, `Closed`→`finished`) |
 | GET | `/fhir/R4/Observation?patient=` | System integration, Super admin | Yes | vitals as LOINC Observations + lab results as laboratory Observations |
-| GET | `/fhir/R4/MedicationRequest?patient=` | System integration, Super admin | Yes | empty Bundle until Dev 4 prescriptions are merged |
-| GET | `/fhir/R4/MedicationDispense?patient=` | System integration, Super admin | Yes | empty Bundle until Dev 4 dispenses are merged |
+| GET | `/fhir/R4/MedicationRequest?patient=` | System integration, Super admin | Yes | persisted prescriptions/items as `MedicationRequest` resources |
+| GET | `/fhir/R4/MedicationDispense?patient=` | System integration, Super admin | Yes | persisted dispensation items as `MedicationDispense` resources |
 
 Searches return a `Bundle` (`total`, self `link`, `entry[].resource`).
 
@@ -202,11 +206,41 @@ explicit consent refusal → `403`, entry after sealing → `409`,
 ## Run and test
 
 ```powershell
-dotnet run --launch-profile http          # http://localhost:5211, Swagger in Development
-dotnet test Tests/FydaHealth.Api.Tests.csproj
+dotnet user-secrets set "Jwt:SigningKey" "<development-or-local-secret-of-at-least-32-bytes>" --project FydaHealth.Api.csproj
+dotnet run --launch-profile http          # http://localhost:5211, Swagger in Development only
+dotnet test tests/FydaHealth.Api.Tests/FydaHealth.Api.Tests.csproj
 ```
 
-Data is in-memory (`InMemoryStore` singleton); restarting clears patients, visits,
-consents and audit. Dev 1 consent records can be seeded as `PatientConsent` rows by
-that module once merged; Dev 5 notifications/audit endpoints can read the
-`ClinicalNotification` events and hash-chained `AuditLog` already recorded here.
+No JWT signing key is checked in; production must supply `Jwt:SigningKey` through user
+secrets or environment variables. `Authorization:FailClosed` defaults to `true`; the
+Development settings override it to `false` for local fake-header development.
+
+## Persistence
+
+All module state is persisted in the PostgreSQL `fydahealth` database, one schema per
+module; restarting the API preserves it. The legacy `InMemoryStore` and
+`InMemoryPortalStore` are removed, production contains no in-memory persistence or test
+doubles, and the API project no longer references EF Core InMemory. Test fakes live under
+`tests/FydaHealth.Api.Tests/Fakes`.
+
+- `identity`: staff users, patients, consent requests/grants, OTP challenges/send windows,
+  and Fayda-to-patient identity mappings.
+- `core`: facilities, staff members, system policies.
+- `pharmacy` and `prescriptions`: drug catalog/versions and prescriptions, dispensations,
+  medication schedules, and the audit outbox.
+- `audit`: append-only `audit_events` plus persisted `audit_alerts` and `audit_exports`.
+- `clinical`: facility histories, encounters, vitals, append-only entries and addenda,
+  attachments, the hash-chained clinical audit log, and `clinical_notifications`.
+- `laboratory`: orders and immutable results/corrections.
+- `portal`: module notifications, patient preferences, and registered patient devices.
+
+Phase 8 hardening adds PostgreSQL check constraints in every module (`HardenSchemaConstraints`)
+for status/range/text/date invariants, validates notification channels and required payload
+fields before persistence, validates `JwtOptions`/`ConsentOptions` at startup, and binds a
+patient's phone-change confirmation to the phone number the OTP was issued for. The
+confirmation endpoint returns `400` when the submitted `newPhone` does not match the OTP's
+normalized recipient phone.
+
+Development startup seeds six staff users (phone `0911000001`–`0911000006`, password
+`Passw0rd!`) and two patients only when missing. Runtime verification rows can be removed
+from the module tables while leaving the seed.

@@ -5,6 +5,7 @@ using FydaHealth.Api.Modules.ClinicalRecords.Models;
 using FydaHealth.Api.Modules.ClinicalRecords.Services;
 using FydaHealth.Api.Modules.Intake.Models;
 using FaydHealth.Api.Shared.Auditing;
+using Microsoft.EntityFrameworkCore;
 using RxServices = FaydaHealth.Prescriptions.Services;
 using RxDtos = FaydaHealth.Prescriptions.DTOs;
 
@@ -13,10 +14,11 @@ namespace FydaHealth.Api.Modules.PatientPortal.Services;
 public sealed class PatientPortalService(
     IPatientStore patientStore,
     IOtpService otpService,
-    InMemoryPortalStore portalStore,
-    InMemoryStore clinicalStore,
-    IAuditLogger identityAuditLogger,
-    RxServices.IPrescriptionService prescriptions) : IPatientPortalService
+    IDbContextFactory<PortalDbContext> portalDbFactory,
+    IDbContextFactory<ClinicalDbContext> clinicalDbFactory,
+    IAuditLogReader auditLogReader,
+    RxServices.IPrescriptionService prescriptions,
+    TimeProvider timeProvider) : IPatientPortalService
 {
     public async Task<PortalProfileDto?> GetProfileAsync(Guid patientId, CancellationToken cancellationToken = default)
     {
@@ -29,7 +31,11 @@ public sealed class PatientPortalService(
         RequestContactVerifyRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(request.NewPhone) || request.NewPhone.Trim().Length < 7)
+        if (string.IsNullOrWhiteSpace(request.NewPhone))
+            return null;
+
+        var normalizedPhone = IdentityNormalization.NormalizePhone(request.NewPhone);
+        if (normalizedPhone.Length < 7)
             return null;
 
         var patient = await patientStore.GetAsync(patientId, cancellationToken);
@@ -57,15 +63,24 @@ public sealed class PatientPortalService(
         ConfirmContactVerifyRequest request,
         CancellationToken cancellationToken = default)
     {
-        // Verify the OTP — must be a successful PatientLogin-purpose challenge for THIS patient.
+        if (string.IsNullOrWhiteSpace(request.NewPhone))
+            return (null, "INVALID_CODE");
+
+        var normalizedPhone = IdentityNormalization.NormalizePhone(request.NewPhone);
+        if (normalizedPhone.Length < 7)
+            return (null, "INVALID_CODE");
+
+        // Verify the OTP — must be a successful PatientLogin-purpose challenge for THIS patient
+        // AND the phone number the challenge was issued to.
         var verify = await otpService.VerifyAsync(request.ChallengeId, request.Code, cancellationToken);
 
         if (verify.Status != OtpVerificationStatus.Success
             || verify.Purpose != OtpPurpose.PatientLogin
-            || verify.SubjectId != patientId)
+            || verify.SubjectId != patientId
+            || !string.Equals(verify.PhoneNumber, normalizedPhone, StringComparison.Ordinal))
             return (null, "INVALID_CODE");
 
-        // The client sent the same NewPhone they requested the OTP for — trust comes from the OTP.
+        // The verified OTP binds this patient to the requested phone number.
         var updated = await patientStore.UpdatePhoneAfterVerificationAsync(
             patientId,
             request.NewPhone.Trim(),
@@ -77,28 +92,67 @@ public sealed class PatientPortalService(
         return (patient is null ? null : ToProfileDto(patient), null);
     }
 
-    public Task<PortalPreferencesDto> GetPreferencesAsync(Guid patientId, CancellationToken cancellationToken = default)
+    public async Task<PortalPreferencesDto> GetPreferencesAsync(Guid patientId, CancellationToken cancellationToken = default)
     {
-        var prefs = portalStore.GetOrCreate(patientId);
-        return Task.FromResult(ToPreferencesDto(prefs));
+        await using var db = await portalDbFactory.CreateDbContextAsync(cancellationToken);
+        for (var attempt = 0; ; attempt++)
+        {
+            var prefs = await db.PatientPreferences
+                .FirstOrDefaultAsync(item => item.PatientId == patientId, cancellationToken);
+            if (prefs is not null) return ToPreferencesDto(prefs);
+
+            prefs = new PatientPreferences
+            {
+                PatientId = patientId,
+                UpdatedAtUtc = timeProvider.GetUtcNow()
+            };
+            db.PatientPreferences.Add(prefs);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                return ToPreferencesDto(prefs);
+            }
+            catch (DbUpdateException) when (attempt == 0)
+            {
+                // Another request created the row between the read and insert.
+                db.ChangeTracker.Clear();
+            }
+        }
     }
 
-    public Task<PortalPreferencesDto> UpdatePreferencesAsync(
+    public async Task<PortalPreferencesDto> UpdatePreferencesAsync(
         Guid patientId,
         UpdatePreferencesRequest request,
         CancellationToken cancellationToken = default)
     {
-        var prefs = portalStore.GetOrCreate(patientId);
-        if (request.Language is not null) prefs.Language = request.Language.Trim();
-        if (request.SmsNotifications.HasValue) prefs.SmsNotifications = request.SmsNotifications.Value;
-        if (request.EmailNotifications.HasValue) prefs.EmailNotifications = request.EmailNotifications.Value;
-        if (request.InAppNotifications.HasValue) prefs.InAppNotifications = request.InAppNotifications.Value;
-        if (request.Timezone is not null) prefs.Timezone = request.Timezone.Trim();
-        portalStore.Save(prefs);
-        return Task.FromResult(ToPreferencesDto(prefs));
+        await using var db = await portalDbFactory.CreateDbContextAsync(cancellationToken);
+        for (var attempt = 0; ; attempt++)
+        {
+            db.ChangeTracker.Clear();
+            var prefs = await db.PatientPreferences
+                .FirstOrDefaultAsync(item => item.PatientId == patientId, cancellationToken);
+            var isNew = prefs is null;
+            if (prefs is null)
+            {
+                prefs = new PatientPreferences { PatientId = patientId };
+                db.PatientPreferences.Add(prefs);
+            }
+
+            ApplyPreferenceUpdates(prefs, request);
+            prefs.UpdatedAtUtc = timeProvider.GetUtcNow();
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                return ToPreferencesDto(prefs);
+            }
+            catch (DbUpdateException) when (isNew && attempt == 0)
+            {
+                // Another request created the row between the read and insert; retry against it.
+            }
+        }
     }
 
-    public Task<DeviceDto> RegisterDeviceAsync(
+    public async Task<DeviceDto> RegisterDeviceAsync(
         Guid patientId,
         RegisterDeviceRequest request,
         CancellationToken cancellationToken = default)
@@ -108,18 +162,54 @@ public sealed class PatientPortalService(
             PatientId = patientId,
             DeviceToken = request.DeviceToken.Trim(),
             Platform = string.IsNullOrWhiteSpace(request.Platform) ? "unknown" : request.Platform.Trim(),
-            Label = request.Label?.Trim()
+            Label = request.Label?.Trim(),
+            RegisteredAtUtc = timeProvider.GetUtcNow()
         };
-        portalStore.AddDevice(device);
-        return Task.FromResult(ToDeviceDto(device));
+
+        await using var db = await portalDbFactory.CreateDbContextAsync(cancellationToken);
+        db.PatientDevices.Add(device);
+        await db.SaveChangesAsync(cancellationToken);
+        return ToDeviceDto(device);
     }
 
-    public Task<IReadOnlyList<DeviceDto>> ListDevicesAsync(Guid patientId, CancellationToken cancellationToken = default)
-        => Task.FromResult<IReadOnlyList<DeviceDto>>(
-            portalStore.ListDevices(patientId).Select(ToDeviceDto).ToList());
+    public async Task<IReadOnlyList<DeviceDto>> ListDevicesAsync(Guid patientId, CancellationToken cancellationToken = default)
+    {
+        await using var db = await portalDbFactory.CreateDbContextAsync(cancellationToken);
+        var devices = await db.PatientDevices
+            .AsNoTracking()
+            .Where(device => device.PatientId == patientId)
+            .OrderByDescending(device => device.RegisteredAtUtc)
+            .ToListAsync(cancellationToken);
+        return devices.Select(ToDeviceDto).ToList();
+    }
 
-    public Task<bool> RemoveDeviceAsync(Guid patientId, Guid deviceId, CancellationToken cancellationToken = default)
-        => Task.FromResult(portalStore.RemoveDevice(patientId, deviceId));
+    public async Task<bool> RemoveDeviceAsync(Guid patientId, Guid deviceId, CancellationToken cancellationToken = default)
+    {
+        await using var db = await portalDbFactory.CreateDbContextAsync(cancellationToken);
+        var device = await db.PatientDevices
+            .FirstOrDefaultAsync(item => item.PatientId == patientId && item.DeviceId == deviceId, cancellationToken);
+        if (device is null) return false;
+
+        db.PatientDevices.Remove(device);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return false;
+        }
+    }
+
+    private static void ApplyPreferenceUpdates(PatientPreferences prefs, UpdatePreferencesRequest request)
+    {
+        if (request.Language is not null) prefs.Language = request.Language.Trim();
+        if (request.SmsNotifications.HasValue) prefs.SmsNotifications = request.SmsNotifications.Value;
+        if (request.EmailNotifications.HasValue) prefs.EmailNotifications = request.EmailNotifications.Value;
+        if (request.InAppNotifications.HasValue) prefs.InAppNotifications = request.InAppNotifications.Value;
+        if (request.Timezone is not null) prefs.Timezone = request.Timezone.Trim();
+    }
 
     // ---------------------------------------------------------------- mapping
 
@@ -152,101 +242,91 @@ public sealed class PatientPortalService(
         RegisteredAtUtc = d.RegisteredAtUtc
     };
 
-    public Task<IReadOnlyList<PortalTimelineItemDto>> GetTimelineAsync(Guid patientId, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<PortalTimelineItemDto>> GetTimelineAsync(Guid patientId, CancellationToken cancellationToken = default)
     {
-        lock (clinicalStore.SyncRoot)
-        {
-            var items = clinicalStore.Encounters
-                .Where(v => v.PatientId == patientId)
-                .OrderByDescending(v => v.CreatedAt)
-                .Select(v => new PortalTimelineItemDto
-                {
-                    VisitId = v.EncounterId,
-                    FacilityId = v.FacilityId,
-                    DoctorId = v.DoctorId,
-                    Reason = v.Reason,
-                    Status = v.Status.ToString(),
-                    CreatedAt = v.CreatedAt,
-                    RoutedAt = v.RoutedAt,
-                    SealedAt = v.SealedAt
-                })
-                .ToList();
-
-            return Task.FromResult<IReadOnlyList<PortalTimelineItemDto>>(items);
-        }
-    }
-
-    public Task<PortalVisitDetailDto?> GetVisitDetailAsync(Guid patientId, Guid visitId, CancellationToken cancellationToken = default)
-    {
-        lock (clinicalStore.SyncRoot)
-        {
-            var visit = clinicalStore.Encounters.FirstOrDefault(v => v.EncounterId == visitId);
-            if (visit is null) return Task.FromResult<PortalVisitDetailDto?>(null);
-
-            // Ownership check — a patient can only see their own visit.
-            if (visit.PatientId != patientId) return Task.FromResult<PortalVisitDetailDto?>(null);
-
-            var vitals = clinicalStore.Vitals
-                .Where(v => v.VisitId == visitId)
-                .OrderBy(v => v.RecordedAt)
-                .Select(v => new PortalVisitVitalsDto
-                {
-                    VitalsId = v.VitalsId,
-                    WeightKg = v.WeightKg,
-                    HeightCm = v.HeightCm,
-                    SystolicMmHg = v.SystolicMmHg,
-                    DiastolicMmHg = v.DiastolicMmHg,
-                    TemperatureC = v.TemperatureC,
-                    PulseBpm = v.PulseBpm,
-                    OxygenSaturationPct = v.OxygenSaturationPct,
-                    RecordedAt = v.RecordedAt
-                })
-                .ToList();
-
-            var entries = clinicalStore.ClinicalEntries
-                .Where(e => e.EncounterId == visitId)
-                .OrderBy(e => e.CreatedAt)
-                .Select(e => new PortalClinicalEntryDto
-                {
-                    EntryId = e.EntryId,
-                    Type = e.Type,
-                    Content = e.Content,
-                    DiagnosisCode = e.DiagnosisCode,
-                    DiagnosisDescription = e.DiagnosisDescription,
-                    Allergies = e.Allergies,
-                    Procedures = e.Procedures,
-                    AuthorId = e.AuthorId,
-                    CreatedAt = e.CreatedAt
-                })
-                .ToList();
-
-            var dto = new PortalVisitDetailDto
+        await using var db = await clinicalDbFactory.CreateDbContextAsync(cancellationToken);
+        return await db.Encounters
+            .AsNoTracking()
+            .Where(visit => visit.PatientId == patientId)
+            .OrderByDescending(visit => visit.CreatedAt)
+            .Select(visit => new PortalTimelineItemDto
             {
                 VisitId = visit.EncounterId,
-                PatientId = visit.PatientId,
                 FacilityId = visit.FacilityId,
                 DoctorId = visit.DoctorId,
                 Reason = visit.Reason,
                 Status = visit.Status.ToString(),
                 CreatedAt = visit.CreatedAt,
                 RoutedAt = visit.RoutedAt,
-                SealedAt = visit.SealedAt,
-                Vitals = vitals,
-                Entries = entries
-            };
-
-            return Task.FromResult<PortalVisitDetailDto?>(dto);
-        }
+                SealedAt = visit.SealedAt
+            })
+            .ToListAsync(cancellationToken);
     }
 
-    public Task<IReadOnlyList<PortalAccessLogDto>> GetAccessLogAsync(Guid patientId, CancellationToken cancellationToken = default)
+    public async Task<PortalVisitDetailDto?> GetVisitDetailAsync(Guid patientId, Guid visitId, CancellationToken cancellationToken = default)
     {
-        if (identityAuditLogger is not InMemoryAuditLogger identity)
-            return Task.FromResult<IReadOnlyList<PortalAccessLogDto>>([]);
+        await using var db = await clinicalDbFactory.CreateDbContextAsync(cancellationToken);
+        var visit = await db.Encounters
+            .AsNoTracking()
+            .FirstOrDefaultAsync(item => item.EncounterId == visitId && item.PatientId == patientId, cancellationToken);
+        if (visit is null) return null;
 
-        var events = identity.Events
-            .Where(e => e.PatientId == patientId)
-            .OrderByDescending(e => e.OccurredAt)
+        var vitals = await db.Vitals
+            .AsNoTracking()
+            .Where(item => item.VisitId == visitId)
+            .OrderBy(item => item.RecordedAt)
+            .Select(v => new PortalVisitVitalsDto
+            {
+                VitalsId = v.VitalsId,
+                WeightKg = v.WeightKg,
+                HeightCm = v.HeightCm,
+                SystolicMmHg = v.SystolicMmHg,
+                DiastolicMmHg = v.DiastolicMmHg,
+                TemperatureC = v.TemperatureC,
+                PulseBpm = v.PulseBpm,
+                OxygenSaturationPct = v.OxygenSaturationPct,
+                RecordedAt = v.RecordedAt
+            })
+            .ToListAsync(cancellationToken);
+
+        var entries = await db.ClinicalEntries
+            .AsNoTracking()
+            .Where(entry => entry.EncounterId == visitId)
+            .OrderBy(entry => entry.CreatedAt)
+            .Select(e => new PortalClinicalEntryDto
+            {
+                EntryId = e.EntryId,
+                Type = e.Type,
+                Content = e.Content,
+                DiagnosisCode = e.DiagnosisCode,
+                DiagnosisDescription = e.DiagnosisDescription,
+                Allergies = e.Allergies,
+                Procedures = e.Procedures,
+                AuthorId = e.AuthorId,
+                CreatedAt = e.CreatedAt
+            })
+            .ToListAsync(cancellationToken);
+
+        return new PortalVisitDetailDto
+        {
+            VisitId = visit.EncounterId,
+            PatientId = visit.PatientId,
+            FacilityId = visit.FacilityId,
+            DoctorId = visit.DoctorId,
+            Reason = visit.Reason,
+            Status = visit.Status.ToString(),
+            CreatedAt = visit.CreatedAt,
+            RoutedAt = visit.RoutedAt,
+            SealedAt = visit.SealedAt,
+            Vitals = vitals,
+            Entries = entries
+        };
+    }
+
+    public async Task<IReadOnlyList<PortalAccessLogDto>> GetAccessLogAsync(Guid patientId, CancellationToken cancellationToken = default)
+    {
+        var events = await auditLogReader.GetByPatientAsync(patientId, cancellationToken);
+        return events
             .Select(e => new PortalAccessLogDto
             {
                 Id = e.Id,
@@ -260,8 +340,6 @@ public sealed class PatientPortalService(
                 Details = e.Details
             })
             .ToList();
-
-        return Task.FromResult<IReadOnlyList<PortalAccessLogDto>>(events);
     }
 
     public async Task<IReadOnlyList<PortalPrescriptionDto>> GetPrescriptionsAsync(Guid patientId, CancellationToken cancellationToken = default)
@@ -323,10 +401,10 @@ public sealed class PatientPortalService(
         var patient = await patientStore.GetAsync(patientId, cancellationToken);
         if (patient is null) return null;
 
-        var visitCount = 0;
-        lock (clinicalStore.SyncRoot)
+        int visitCount;
+        await using (var db = await clinicalDbFactory.CreateDbContextAsync(cancellationToken))
         {
-            visitCount = clinicalStore.Encounters.Count(v => v.PatientId == patientId);
+            visitCount = await db.Encounters.CountAsync(visit => visit.PatientId == patientId, cancellationToken);
         }
 
         var prescriptionsList = await prescriptions.ListMineAsync();

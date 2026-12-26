@@ -4,60 +4,71 @@
 
 ```text
 HTTP Controllers
-	  |
-	  v
-ClinicalRecordsService / PatientService
-	  |
-	  v
-Singleton InMemoryStore
-	  |
-	  v
-Lists of immutable or state-controlled domain records
+      |
+      v
+Module services (ClinicalRecordsService, AuditService, NotificationService,
+                PatientPortalService, identity/consent, pharmacy, prescriptions)
+      |
+      v
+EF Core DbContexts / IDbContextFactory per module
+      |
+      v
+PostgreSQL database `fydahealth` (one schema per module)
 ```
 
 ### Controllers
 
-Controllers define HTTP routes, bind request data, and return the standard `ApiResponse<T>` envelope. Business rules are implemented in services rather than controllers.
+Controllers define HTTP routes, bind request data, and return the standard `ApiResponse<T>`
+envelope for legacy routes (newer `/api/v1` routes use their documented DTO shapes).
+Business rules are implemented in services rather than controllers.
 
-Implemented controllers:
-
-- `PatientsController`
-- `EncountersController`
-- `ClinicalRecordsController`
-- `LabOrdersController`
-- `AuditLogsController`
-- `RecordsController`
+Implemented controllers span the core/staff/facility admin, identity/consent/OTP,
+clinical records/intake/laboratory/FHIR, pharmacy, prescriptions, audit, notifications,
+and patient portal modules (for example `PatientsController`, `VisitsController`,
+`ClinicalRecordsController`, `LaboratoryController`, `AuditController`,
+`NotificationsController`, and `PatientPortalController`).
 
 ### Services
 
-`PatientService` manages patient registration and retrieval.
-
 `ClinicalRecordsService` manages:
 
-- Encounters
-- Clinical entries
-- Addenda
-- Laboratory orders
-- Laboratory results
-- Audit records
-- Patient history
-- Record search
+- Encounters, vitals, routing and doctor queues
+- Clinical entries and addenda
+- Laboratory orders, results, corrections and cancellations
+- Hash-chained clinical audit records and clinical notification events
+- Patient history/search, attachments and FHIR reads
+
+`AuditService` ingests module audit events, auto-raises suspicious-activity alerts, merges
+persisted audit and clinical-chain queries, and persists export metadata.
+`NotificationService` stores patient notifications; `PatientPortalService` manages portal
+profile/contact reads, preferences, devices, timeline, prescriptions and access logs.
+Identity/consent, staff/facility admin, pharmacy and prescriptions have their own services
+and DbContexts.
 
 ### Shared Storage
 
-`InMemoryStore` is registered as a singleton in dependency injection. It contains the shared collections:
+Each module owns a PostgreSQL schema and EF Core `DbContext` (via `UseModuleDb` with its own
+`<schema>.__ef_migrations_history` table). Module FKs are `Restrict`; cross-module identity
+is stored as plain Guid columns or reached through module read seams such as
+`IMedicationReadService`.
 
-- `Patients`
-- `Encounters`
-- `ClinicalEntries`
-- `Addenda`
-- `LabOrders`
-- `LabResults`
-- `AuditLogs`
+Key schemas:
 
-All service operations use `SyncRoot` when reading or writing collections. This ensures that concurrent requests see a consistent state and that audit-chain writes are serialized.
+- `identity` — staff users, patients, consent requests/grants, OTP, patient identities
+- `core` — facilities, staff members, system policies
+- `pharmacy` / `prescriptions` — drug catalog and prescribing/dispensing workflow
+- `audit` — append-only audit events, alerts, exports
+- `clinical` — facility histories, encounters, vitals, entries, addenda, attachments,
+  audit chain, clinical notifications
+- `laboratory` — orders, immutable results and corrections
+- `portal` — module notifications, patient preferences, registered devices
 
-The storage is intentionally non-persistent. Restarting the process clears all data.
+Writes that maintain chains or workflow state run in PostgreSQL transactions with row
+locks or advisory transaction locks. Restarting the process preserves all persisted state;
+development startup only ensures seed rows exist. Production contains no in-memory stores
+or test doubles; isolated unit-test fakes live in `tests/FydaHealth.Api.Tests/Fakes`, and
+the API project no longer references `Microsoft.EntityFrameworkCore.InMemory`. Mobile and
+notification transport details are outside production storage.
 
 ## Immutability Rules
 
@@ -90,14 +101,14 @@ AuditId | Actor | Action | Resource | Timestamp | IP | Result | PrevHash
 
 The `PrevHash` value is the hash of the previous audit entry. The first audit entry uses an empty previous hash.
 
-The entire append operation is performed while holding the storage lock:
+The entire append operation is serialized inside a database transaction using module write
+gates and PostgreSQL advisory transaction locks (`entry-chain`, `audit-chain`), so
+concurrent requests cannot reference the same previous hash:
 
-1. Read the previous hash.
-2. Build the new record.
-3. Calculate the new hash.
-4. Append the record.
-
-This prevents concurrent requests from referencing the same previous hash.
+1. Acquire the lock/transaction.
+2. Read the previous hash from the module table.
+3. Build the new record and calculate the new hash.
+4. Append and commit atomically.
 
 ## Error Handling
 
@@ -122,6 +133,14 @@ Validation includes:
 - Duplicate laboratory results
 - Valid state transitions
 
+Phase 8 adds PostgreSQL `ck_*` check constraints in every module as a defense-in-depth
+backstop for canonical enum/status values, numeric/range invariants, required text,
+normalized ID/phone shape, consent/OTP date ordering, prescription/refill relationships,
+medication schedule ordering, vitals ranges, and attachment size/content agreement.
+Controllers reject invalid notification channels or blank titles/bodies, blank preference
+values, invalid alert statuses, and blank audit actions with `400` before persistence, so
+user input does not surface as a database constraint error.
+
 ## Authorization Integration Points
 
 The project contains permission and role constants, including:
@@ -136,11 +155,22 @@ The project contains permission and role constants, including:
 - `FacilityAdmin`
 - `SuperAdmin`
 
-Authentication and authorization middleware are not currently present. Supplied actor identifiers are therefore recorded for audit purposes but are not independently authenticated.
+Authentication and authorization middleware are configured in `Program.cs` using JWT
+Bearer tokens and role policies (staff, patient, admin). Clinical service calls also pass
+an `ActorContext` resolved from JWT claims or development headers; the service enforces
+role, facility scope, consent and OTP checks and records the actor in the audit chain.
+Legacy routes call the same service methods without an actor context for backward
+compatibility.
 
-When authorization is introduced, policies should be attached to controller actions and the service should receive the authenticated actor and facility scope from `HttpContext.User`, rather than trusting request-body identity fields.
+## Configuration and Secrets
 
-Consent validation should be added before cross-facility history reads once a consent model and service exist.
+No JWT signing key is committed. `JwtOptions` and `ConsentOptions` are bound from
+configuration and validated with DataAnnotations at startup (`ValidateOnStart`).
+Development/local runs supply a signing key of at least 32 bytes through user secrets;
+deployed environments supply `Jwt__SigningKey` (and connection strings) through environment
+variables or a secret store. `Authorization:FailClosed` defaults to `true` in
+`appsettings.json` and `Program.cs`; `appsettings.Development.json` overrides it to `false`
+for fake-header development.
 
 ## Swagger Configuration
 
@@ -153,26 +183,26 @@ The configuration includes:
 - JWT Bearer security definition
 - Global Bearer security requirement
 
-Swagger middleware is enabled in `Program.cs` without a Development-only condition, so it is available in all configured environments. Production deployments should protect or disable Swagger according to the deployment security policy.
+Swagger middleware and UI are enabled only when `app.Environment.IsDevelopment()`.
 
 ## Testing Strategy
 
-The test project is located at `Tests/FydaHealth.Api.Tests.csproj`.
+The test project is located at `tests/FydaHealth.Api.Tests/FydaHealth.Api.Tests.csproj`.
 
 Current tests cover:
 
-- Note creation and retrieval
-- Addendum creation
-- Preservation of original note content
-- Duplicate laboratory result rejection
-- Encounter status transition after result submission
-- Fayda and facility search filters
+- Clinical note/entry creation, addenda, immutability
+- Duplicate laboratory result rejection and encounter status transitions
+- Fayda/facility search filters
 - Concurrent writes and audit-chain verification
+- Identity, consent, OTP and patient-store behavior
+- Phase 7 alert/export, notification, portal preference/device persistence
+- Phase 8 phone-change OTP phone binding, schema constraint migrations, and cleanup
 
 Run tests with:
 
 ```powershell
-dotnet test Tests/FydaHealth.Api.Tests.csproj
+dotnet test tests/FydaHealth.Api.Tests/FydaHealth.Api.Tests.csproj
 ```
 
 ## Extension Guidance
@@ -181,7 +211,7 @@ When adding a new append-only record:
 
 1. Add a model with immutable properties.
 2. Add request and response DTOs.
-3. Add a service method with validation and a synchronized store operation.
+3. Add a service method with validation and a transaction/row-lock-protected write through the module DbContext.
 4. Add an audit event for creation and relevant reads.
 5. Add a controller route using `ApiResponse<T>`.
 6. Add the record to search if it is part of the patient record.

@@ -4,6 +4,7 @@ using FydaHealth.Api.Data;
 using FydaHealth.Api.Modules.Administration.Models;
 using FydaHealth.Api.Modules.Administration.Services;
 using FydaHealth.Api.Modules.ClinicalRecords.Services;
+using FydaHealth.Api.Modules.Laboratory.Services;
 using FydaHealth.Api.Modules.Facilities.Services;
 using FydaHealth.Api.Modules.Staff.Services;
 using PharmServices = FaydaHealth.Pharmacy.Services;
@@ -20,6 +21,7 @@ using FydaHealth.Api.Modules.Notifications.Services;
 using FydaHealth.Api.Modules.PatientPortal.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 
@@ -40,8 +42,14 @@ builder.Services.AddControllers()
     .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter()));
 
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
-builder.Services.Configure<ConsentOptions>(builder.Configuration.GetSection(ConsentOptions.SectionName));
+builder.Services.AddOptions<JwtOptions>()
+    .Bind(builder.Configuration.GetSection(JwtOptions.SectionName))
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+builder.Services.AddOptions<ConsentOptions>()
+    .Bind(builder.Configuration.GetSection(ConsentOptions.SectionName))
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
@@ -71,6 +79,41 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy(AuthorizationPolicies.Patient, policy => policy
         .RequireAuthenticatedUser()
         .RequireRole(AuthorizationRoles.Patient));
+
+    // Pharmacy module permission policies (registered here because the module's
+    // route attributes reference them by name).
+    options.AddPolicy(PharmServices.PharmacyPermissions.DrugsRead, policy => policy
+        .RequireAuthenticatedUser()
+        .RequireRole(AuthorizationRoles.Doctor, AuthorizationRoles.Pharmacist, AuthorizationRoles.Admin));
+    options.AddPolicy(PharmServices.PharmacyPermissions.DrugsManage, policy => policy
+        .RequireAuthenticatedUser()
+        .RequireRole(AuthorizationRoles.Admin));
+    options.AddPolicy(PharmServices.PharmacyPermissions.DrugsStock, policy => policy
+        .RequireAuthenticatedUser()
+        .RequireRole(AuthorizationRoles.Pharmacist, AuthorizationRoles.Admin));
+
+    // Prescription module permission policies (route attributes reference them by name).
+    options.AddPolicy(RxServices.PrescriptionPermissions.PrescriptionsWrite, policy => policy
+        .RequireAuthenticatedUser()
+        .RequireRole(AuthorizationRoles.Doctor));
+    options.AddPolicy(RxServices.PrescriptionPermissions.PrescriptionsRead, policy => policy
+        .RequireAuthenticatedUser()
+        .RequireRole(AuthorizationRoles.Doctor, AuthorizationRoles.Pharmacist));
+    options.AddPolicy(RxServices.PrescriptionPermissions.PrescriptionsCancel, policy => policy
+        .RequireAuthenticatedUser()
+        .RequireRole(AuthorizationRoles.Doctor));
+    options.AddPolicy(RxServices.PrescriptionPermissions.WorklistRead, policy => policy
+        .RequireAuthenticatedUser()
+        .RequireRole(AuthorizationRoles.Pharmacist));
+    options.AddPolicy(RxServices.PrescriptionPermissions.DispenseCreate, policy => policy
+        .RequireAuthenticatedUser()
+        .RequireRole(AuthorizationRoles.Pharmacist));
+    options.AddPolicy(RxServices.PrescriptionPermissions.DispenseRead, policy => policy
+        .RequireAuthenticatedUser()
+        .RequireRole(AuthorizationRoles.Pharmacist, AuthorizationRoles.Doctor));
+    options.AddPolicy(RxServices.PrescriptionPermissions.ScheduleWrite, policy => policy
+        .RequireAuthenticatedUser()
+        .RequireRole(AuthorizationRoles.Pharmacist, AuthorizationRoles.Doctor));
 });
 
 builder.Services.AddSwaggerGen(options =>
@@ -98,42 +141,73 @@ builder.Services.AddSwaggerGen(options =>
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IPasswordHasher, PasswordHasher>();
 builder.Services.AddSingleton<ITokenService, TokenService>();
-builder.Services.AddSingleton<IAuditLogger, InMemoryAuditLogger>();
 builder.Services.AddSingleton<INotificationSender, LoggingNotificationSender>();
-builder.Services.AddSingleton<IOtpService, InMemoryOtpService>();
-builder.Services.AddSingleton<IStaffUserStore, InMemoryStaffUserStore>();
-builder.Services.AddSingleton<IPatientStore, InMemoryPatientStore>();
-builder.Services.AddSingleton<DevelopmentDataSeeder>();
 builder.Services.AddHttpContextAccessor();
 
 if (builder.Environment.IsDevelopment())
 {
     builder.Services.AddSingleton<IFaydaClient, FakeFaydaClient>();
-    builder.Services.AddSingleton<IConsentRequestStore, InMemoryConsentRequestStore>();
-    builder.Services.AddSingleton<IConsentGrantStore, InMemoryConsentGrantStore>();
-    builder.Services.AddSingleton<IPatientIdentityResolver, DevelopmentPatientIdentityResolver>();
-    builder.Services.AddSingleton<IConsentChecker, DevelopmentConsentChecker>();
 }
 else
 {
-    throw new InvalidOperationException("Production Fayda and durable consent/patient stores are not configured.");
+    throw new InvalidOperationException("Production Fayda client is not configured; the identity stores use PostgreSQL.");
+}
+
+var appDbConnectionString = builder.Configuration.GetConnectionString("FydaHealth");
+if (string.IsNullOrWhiteSpace(appDbConnectionString))
+{
+    throw new InvalidOperationException("Configure ConnectionStrings:FydaHealth using user secrets or the ConnectionStrings__FydaHealth environment variable.");
 }
 
 builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseInMemoryDatabase("FydaHealthDb"));
+    options.UseAppDb(appDbConnectionString));
+
+// Identity, consent and OTP module (PostgreSQL schema `identity`)
+builder.Services.AddDbContext<IdentityDbContext>(options =>
+    options.UseModuleDb(appDbConnectionString, IdentityDbContext.Schema));
+builder.Services.AddScoped<IStaffUserStore, PostgresStaffUserStore>();
+builder.Services.AddScoped<IPatientStore, PostgresPatientStore>();
+builder.Services.AddScoped<IConsentRequestStore, PostgresConsentRequestStore>();
+builder.Services.AddScoped<IConsentGrantStore, PostgresConsentGrantStore>();
+builder.Services.AddScoped<IPatientIdentityResolver, PostgresPatientIdentityResolver>();
+builder.Services.AddScoped<IConsentChecker, ConsentGrantChecker>();
+builder.Services.AddScoped<IOtpService, PostgresOtpService>();
+builder.Services.AddScoped<DevelopmentDataSeeder>();
+
+// Audit events (PostgreSQL schema `audit`); singleton consumers create a short-lived
+// DbContext per operation through the factory.
+builder.Services.AddDbContextFactory<AuditDbContext>(options =>
+    options.UseModuleDb(appDbConnectionString, AuditDbContext.Schema));
+builder.Services.AddSingleton<AuditEventStore>();
+builder.Services.AddSingleton<IAuditLogger>(sp => sp.GetRequiredService<AuditEventStore>());
+builder.Services.AddSingleton<IAuditLogReader>(sp => sp.GetRequiredService<AuditEventStore>());
 
 builder.Services.AddScoped<IFacilityService, FacilityService>();
 builder.Services.AddScoped<IStaffService, StaffService>();
 builder.Services.AddScoped<IAdminService, AdminService>();
 
-builder.Services.AddSingleton<InMemoryStore>();
-builder.Services.AddSingleton<IClinicalRecordsService>(sp => new ClinicalRecordsService(sp.GetRequiredService<InMemoryStore>())
+// Clinical core (PostgreSQL schema `clinical`) + laboratory orders/results
+// (PostgreSQL schema `laboratory`).
+builder.Services.AddDbContextFactory<ClinicalDbContext>(options =>
+    options.UseModuleDb(appDbConnectionString, ClinicalDbContext.Schema));
+builder.Services.AddDbContextFactory<LaboratoryDbContext>(options =>
+    options.UseModuleDb(appDbConnectionString, LaboratoryDbContext.Schema));
+builder.Services.AddScoped<IClinicalRecordsService>(sp => new ClinicalRecordsService(
+    sp.GetRequiredService<IDbContextFactory<ClinicalDbContext>>(),
+    sp.GetRequiredService<IDbContextFactory<LaboratoryDbContext>>(),
+    sp.GetRequiredService<IPatientStore>(),
+    sp.GetRequiredService<IConsentChecker>(),
+    sp.GetRequiredService<RxServices.IMedicationReadService>(),
+    sp.GetRequiredService<TimeProvider>())
 {
-    FailClosed = builder.Configuration.GetValue("Authorization:FailClosed", false)
+    FailClosed = builder.Configuration.GetValue("Authorization:FailClosed", true)
 });
 builder.Services.AddSingleton<IAuditService, AuditService>();
+
+// Notifications and patient portal state (PostgreSQL schema `portal`).
+builder.Services.AddDbContextFactory<PortalDbContext>(options =>
+    options.UseModuleDb(appDbConnectionString, PortalDbContext.Schema));
 builder.Services.AddSingleton<INotificationService, NotificationService>();
-builder.Services.AddSingleton<InMemoryPortalStore>();
 builder.Services.AddScoped<IPatientPortalService, PatientPortalService>();
 
 // Pharmacy module (Dev 4)
@@ -142,7 +216,7 @@ builder.Services.Configure<PharmServices.PharmacyOptions>(
 builder.Services.Configure<PharmServices.PharmacyServiceClientsOptions>(
     builder.Configuration.GetSection(PharmServices.PharmacyServiceClientsOptions.Section));
 builder.Services.AddDbContext<PharmServices.PharmacyDbContext>(options =>
-    options.UseInMemoryDatabase("PharmacyDb"));
+    options.UseModuleDb(appDbConnectionString, PharmServices.PharmacyDbContext.Schema));
 builder.Services.AddScoped<PharmServices.IDrugCatalogService, PharmServices.DrugCatalogService>();
 builder.Services.AddScoped<PharmServices.ICurrentUser, PharmServices.HttpCurrentUser>();
 builder.Services.AddSingleton<PharmServices.IHubPusher, PharmServices.LoggingHubPusher>();
@@ -157,7 +231,7 @@ builder.Services.Configure<RxServices.PrescriptionServiceClientsOptions>(
 builder.Services.Configure<RxServices.PeerStubsOptions>(
     builder.Configuration.GetSection(RxServices.PeerStubsOptions.Section));
 builder.Services.AddDbContext<RxServices.PrescriptionDbContext>(options =>
-    options.UseInMemoryDatabase("PrescriptionDb"));
+    options.UseModuleDb(appDbConnectionString, RxServices.PrescriptionDbContext.Schema));
 builder.Services.AddScoped<RxServices.ICurrentUser, RxServices.HttpCurrentUser>();
 builder.Services.AddScoped<RxServices.IFacilityResolver, RxServices.StaffFacilityResolver>();
 builder.Services.AddSingleton<RxServices.IHubPusher, RxServices.LoggingHubPusher>();
@@ -168,6 +242,7 @@ builder.Services.AddScoped<RxServices.INotificationApiClient, RxServices.StubNot
 builder.Services.AddScoped<RxServices.IDrugApiClient, RxServices.InProcessDrugApiClient>();
 builder.Services.AddScoped<RxServices.IDrugInteractionChecker, RxServices.DrugInteractionChecker>();
 builder.Services.AddScoped<RxServices.IPrescriptionService, RxServices.PrescriptionService>();
+builder.Services.AddScoped<RxServices.IMedicationReadService, RxServices.MedicationReadService>();
 builder.Services.AddScoped<RxServices.IDispensingService, RxServices.DispensingService>();
 builder.Services.AddScoped<RxServices.IMedicationScheduleService, RxServices.MedicationScheduleService>();
 builder.Services.AddHostedService<RxServices.PrescriptionExpiryService>();
@@ -180,14 +255,17 @@ app.UseMiddleware<ExceptionHandlingMiddleware>();
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    if (!db.SystemPolicies.Any())
+    var defaultPolicies = new[]
     {
-        db.SystemPolicies.AddRange(
-            new SystemPolicy { PolicyName = "OtpExpiryMinutes", PolicyValue = "5", Description = "How long an OTP is valid" },
-            new SystemPolicy { PolicyName = "ConsentDurationMinutes", PolicyValue = "15", Description = "Default consent window duration" }
-        );
-        db.SaveChanges();
+        new SystemPolicy { PolicyName = "OtpExpiryMinutes", PolicyValue = "5", Description = "How long an OTP is valid" },
+        new SystemPolicy { PolicyName = "ConsentDurationMinutes", PolicyValue = "15", Description = "Default consent window duration" }
+    };
+    foreach (var policy in defaultPolicies)
+    {
+        if (!db.SystemPolicies.Any(existing => existing.PolicyName == policy.PolicyName))
+            db.SystemPolicies.Add(policy);
     }
+    db.SaveChanges();
 }
 
 if (app.Environment.IsDevelopment())
