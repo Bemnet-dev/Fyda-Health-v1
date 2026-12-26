@@ -38,7 +38,7 @@ public sealed class ConsentRequestsControllerTests
 
         var prompt = Assert.IsType<ConsentApprovalPromptDTO>(Assert.IsType<OkObjectResult>(result.Result).Value);
 
-        Assert.Equal("Development Patient", prompt.PatientName);
+        Assert.Equal("Almaz Bekele", prompt.PatientName);
         Assert.Equal(ConsentScope.Prescriptions, prompt.Scope);
         Assert.Equal(Now.AddMinutes(5), prompt.ExpiresAt);
         Assert.Empty(setup.Grants.Grants);
@@ -279,7 +279,7 @@ public sealed class ConsentRequestsControllerTests
         var controller = new ConsentRequestsController(
             requestStore,
             grantStore,
-            new FakeFaydaClient(),
+            new FakeFaydaClient(Options.Create(new ConsentOptions())),
             new TestPatientIdentityResolver(),
             otpService,
             patientStore,
@@ -359,6 +359,12 @@ public sealed class ConsentRequestsControllerTests
     {
         public IssuedToken CreateStaffToken(StaffUser user) =>
             new("test-staff-token", timeProvider.GetUtcNow().AddMinutes(15));
+
+        public IssuedToken CreateStaffRefreshToken(StaffUser user) =>
+            new("test-staff-refresh-token", timeProvider.GetUtcNow().AddDays(7));
+
+        public Guid? ValidateStaffRefreshToken(string refreshToken) =>
+            refreshToken == "test-staff-refresh-token" ? Guid.Parse("22222222-2222-2222-2222-222222222222") : null;
 
         public IssuedToken CreatePatientToken(Guid patientId, string fullName) =>
             new("test-patient-token", timeProvider.GetUtcNow().AddMinutes(15));

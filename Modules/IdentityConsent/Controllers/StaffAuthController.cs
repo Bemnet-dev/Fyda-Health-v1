@@ -89,6 +89,7 @@ public sealed class StaffAuthController(
         }
 
         var token = tokenService.CreateStaffToken(staff);
+        var refreshToken = tokenService.CreateStaffRefreshToken(staff);
         await auditLogger.RecordAsync(AuditEvent.Create(
             timeProvider.GetUtcNow(),
             "staff.mfa",
@@ -103,7 +104,59 @@ public sealed class StaffAuthController(
             TokenType = "Bearer",
             ExpiresAt = token.ExpiresAt,
             Role = staff.Role,
-            FacilityId = staff.FacilityId
+            FacilityId = staff.FacilityId,
+            FullName = staff.FullName,
+            PhoneNumber = staff.PhoneNumber,
+            RefreshToken = refreshToken.AccessToken,
+            RefreshTokenExpiresAt = refreshToken.ExpiresAt
+        });
+    }
+
+    [HttpPost("refresh")]
+    [AllowAnonymous]
+    public async Task<ActionResult<AuthTokenResponseDTO>> Refresh(
+        [FromBody] StaffRefreshDTO dto,
+        CancellationToken cancellationToken)
+    {
+        var staffId = tokenService.ValidateStaffRefreshToken(dto.RefreshToken);
+        if (staffId is null)
+        {
+            await auditLogger.RecordAsync(AuditEvent.Create(
+                timeProvider.GetUtcNow(),
+                "staff.refresh",
+                "denied",
+                details: "Invalid refresh token."), cancellationToken);
+
+            return Unauthorized();
+        }
+
+        var staff = await staffUserStore.GetAsync(staffId.Value, cancellationToken);
+        if (staff is null || !staff.IsActive)
+        {
+            return Unauthorized();
+        }
+
+        var token = tokenService.CreateStaffToken(staff);
+        var refreshToken = tokenService.CreateStaffRefreshToken(staff);
+        await auditLogger.RecordAsync(AuditEvent.Create(
+            timeProvider.GetUtcNow(),
+            "staff.refresh",
+            "rotated",
+            actorId: staff.Id,
+            actorRole: staff.Role,
+            facilityId: staff.FacilityId), cancellationToken);
+
+        return Ok(new AuthTokenResponseDTO
+        {
+            AccessToken = token.AccessToken,
+            TokenType = "Bearer",
+            ExpiresAt = token.ExpiresAt,
+            Role = staff.Role,
+            FacilityId = staff.FacilityId,
+            FullName = staff.FullName,
+            PhoneNumber = staff.PhoneNumber,
+            RefreshToken = refreshToken.AccessToken,
+            RefreshTokenExpiresAt = refreshToken.ExpiresAt
         });
     }
 

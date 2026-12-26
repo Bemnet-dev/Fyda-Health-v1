@@ -27,6 +27,8 @@ using Microsoft.OpenApi;
 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.Logging.AddFilter<Microsoft.Extensions.Logging.EventLog.EventLogLoggerProvider>(null, LogLevel.None);
+
 var jwtIssuer = builder.Configuration["Jwt:Issuer"];
 var jwtAudience = builder.Configuration["Jwt:Audience"];
 var jwtSigningKey = builder.Configuration["Jwt:SigningKey"];
@@ -68,6 +70,21 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ClockSkew = TimeSpan.FromMinutes(1),
             NameClaimType = "sub",
             RoleClaimType = "role"
+        };
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = context =>
+            {
+                if (string.Equals(
+                        context.Principal?.FindFirst("token_type")?.Value,
+                        "refresh",
+                        StringComparison.Ordinal))
+                {
+                    context.Fail("Refresh tokens cannot be used as access tokens.");
+                }
+
+                return Task.CompletedTask;
+            }
         };
     });
 
@@ -275,12 +292,41 @@ if (app.Environment.IsDevelopment())
 
     await using var scope = app.Services.CreateAsyncScope();
     await scope.ServiceProvider.GetRequiredService<DevelopmentDataSeeder>().SeedAsync();
+    var pharmacyDb = scope.ServiceProvider.GetRequiredService<PharmServices.PharmacyDbContext>();
     await PharmServices.PharmacySeeder.SeedAsync(
-        scope.ServiceProvider.GetRequiredService<PharmServices.PharmacyDbContext>(),
+        pharmacyDb,
         Guid.Parse("00000000-0000-0000-0000-000000000001"));
-    await RxServices.PrescriptionSeeder.SeedAsync(
-        scope.ServiceProvider.GetRequiredService<RxServices.PrescriptionDbContext>(),
-        stubDrugsEnabled: false);
+    var prescriptionDb = scope.ServiceProvider.GetRequiredService<RxServices.PrescriptionDbContext>();
+    await RxServices.PrescriptionSeeder.SeedAsync(prescriptionDb, stubDrugsEnabled: false);
+
+    // Link a demo prescription to a real clinical patient using real Pharmacy catalog
+    // drug ids so the pharmacist work list has data in development.
+    var identityPatients = scope.ServiceProvider.GetRequiredService<IPatientStore>();
+    var staffUsers = scope.ServiceProvider.GetRequiredService<IStaffUserStore>();
+    var demoPatient = await identityPatients.FindByFaydaIdAsync("3078213602903794");
+    var demoDoctor = (await staffUsers.ListAsync()).FirstOrDefault(user => user.Role == AuthorizationRoles.Doctor);
+    var warfarin = await pharmacyDb.Drugs.FirstOrDefaultAsync(drug => drug.Name == "Warfarin");
+    var paracetamol = await pharmacyDb.Drugs.FirstOrDefaultAsync(drug => drug.Name == "Paracetamol");
+    if (demoPatient is not null && demoDoctor is not null && warfarin is not null && paracetamol is not null)
+    {
+        await RxServices.PrescriptionSeeder.SeedDemoAsync(
+            prescriptionDb,
+            demoPatient.Id,
+            demoPatient.FullName,
+            demoDoctor.Id,
+            demoDoctor.FullName,
+            DevelopmentDataSeeder.FacilityId,
+            [
+                new RxServices.PrescriptionSeeder.DemoItem(
+                    warfarin.Id, warfarin.Name, warfarin.Strength, warfarin.Form, warfarin.AtcCode,
+                    "1 tablet", "once daily at night", 7, 7, warfarin.RefillLimit,
+                    "Take at the same time each evening; monitor INR."),
+                new RxServices.PrescriptionSeeder.DemoItem(
+                    paracetamol.Id, paracetamol.Name, paracetamol.Strength, paracetamol.Form, paracetamol.AtcCode,
+                    "1 tablet", "every 8 hours as needed", 5, 15, paracetamol.RefillLimit,
+                    "Take after food.")
+            ]);
+    }
 }
 
 app.UseHttpsRedirection();

@@ -624,6 +624,20 @@ public sealed class ClinicalRecordsService(
             return ToDto(patient);
         }, cancellationToken);
 
+    public Task<PatientDto> FindPatientByFaydaId(string? faydaId, ActorContext actor, string ip, CancellationToken cancellationToken = default)
+    {
+        ValidateText(faydaId, "Fayda ID");
+        return WriteAsync(async (db, ct) =>
+        {
+            EnsureRole(actor, "Nurse", "Doctor", "Pharmacist");
+            var patient = await patientStore.FindByFaydaIdAsync(faydaId!.Trim(), ct)
+                ?? throw new ClinicalRecordException(404, "Patient not found.");
+            await AppendAuditAsync(db, ActorId(actor, "system"), "PatientRead", patient.Id.ToString(), ip, "Success", Now(), ct);
+            await db.SaveChangesAsync(ct);
+            return ToDto(patient);
+        }, cancellationToken);
+    }
+
     // ---------------------------------------------------------------- intake
 
     public Task<VisitDto> OpenVisit(OpenVisitRequest request, ActorContext actor, string ip, CancellationToken cancellationToken = default)
