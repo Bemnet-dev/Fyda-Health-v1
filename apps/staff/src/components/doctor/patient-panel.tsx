@@ -20,11 +20,12 @@ interface PatientPanelProps {
   patient: QueuePatient | null
 }
 
-function ConsentTimer({ seconds }: { seconds: number }) {
+function ConsentTimer({
+  expiresAt,
+}: {
+  expiresAt: string
+}) {
   const { t } = useTranslation()
-  const [expiresAt] = useState(() =>
-    new Date(Date.now() + seconds * 1000).toISOString(),
-  )
   const remaining = useCountdown(expiresAt)
   const expired = remaining <= 0
   const warning = !expired && remaining <= 120_000
@@ -45,6 +46,36 @@ function ConsentTimer({ seconds }: { seconds: number }) {
           ? t('doctor.consentExpired')
           : t('doctor.consentLeft', { time: formatCountdown(remaining) })}
       </span>
+    </div>
+  )
+}
+
+function DemoConsentTimer({ seconds }: { seconds: number }) {
+  const [expiresAt] = useState(() =>
+    new Date(Date.now() + seconds * 1000).toISOString(),
+  )
+  return <ConsentTimer expiresAt={expiresAt} />
+}
+
+function ConsentStatus({ patient }: { patient: QueuePatient }) {
+  const { t } = useTranslation()
+
+  if (patient.consentExpiresAt === undefined) {
+    return <DemoConsentTimer seconds={patient.consentSecondsLeft} />
+  }
+  if (patient.consentExpiresAt) {
+    return (
+      <ConsentTimer
+        key={patient.consentExpiresAt}
+        expiresAt={patient.consentExpiresAt}
+      />
+    )
+  }
+
+  return (
+    <div className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">
+      <Clock aria-hidden="true" className="size-4 shrink-0" />
+      <span>{t('doctor.consentUnavailable')}</span>
     </div>
   )
 }
@@ -103,10 +134,7 @@ export function PatientPanel({ patient }: PatientPanelProps) {
         </p>
       </div>
 
-      <ConsentTimer
-        key={patient.patientId}
-        seconds={patient.consentSecondsLeft}
-      />
+      <ConsentStatus key={patient.patientId} patient={patient} />
 
       <section
         aria-labelledby="patient-allergies-heading"

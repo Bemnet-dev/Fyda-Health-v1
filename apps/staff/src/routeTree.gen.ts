@@ -23,6 +23,7 @@ import { Route as QueueRouteImport } from './routes/queue'
 import { Route as ConsentRequestRouteImport } from './routes/consent.request'
 import { Route as ConsentApprovalRequestIdRouteImport } from './routes/consent.approval.$requestId'
 import { Route as ConsentFaydaCallbackRouteImport } from './routes/consent.fayda.callback'
+import { Route as DoctorVisitsVisitIdRouteImport } from './routes/doctor.visits.$visitId'
 import { Route as ConsentRequestsRequestIdWaitingRouteImport } from './routes/consent.requests.$requestId.waiting'
 
 const IndexRoute = IndexRouteImport.update({
@@ -96,6 +97,11 @@ const ConsentFaydaCallbackRoute = ConsentFaydaCallbackRouteImport.update({
   path: '/consent/fayda/callback',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DoctorVisitsVisitIdRoute = DoctorVisitsVisitIdRouteImport.update({
+  id: '/doctor/visits/$visitId',
+  path: '/doctor/visits/$visitId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ConsentRequestsRequestIdWaitingRoute =
   ConsentRequestsRequestIdWaitingRouteImport.update({
     id: '/consent/requests/$requestId/waiting',
@@ -118,6 +124,7 @@ export interface FileRoutesByFullPath {
   '/consent/request': typeof ConsentRequestRoute
   '/consent/approval/$requestId': typeof ConsentApprovalRequestIdRoute
   '/consent/fayda/callback': typeof ConsentFaydaCallbackRoute
+  '/doctor/visits/$visitId': typeof DoctorVisitsVisitIdRoute
   '/consent/requests/$requestId/waiting': typeof ConsentRequestsRequestIdWaitingRoute
 }
 export interface FileRoutesByTo {
@@ -135,6 +142,7 @@ export interface FileRoutesByTo {
   '/consent/request': typeof ConsentRequestRoute
   '/consent/approval/$requestId': typeof ConsentApprovalRequestIdRoute
   '/consent/fayda/callback': typeof ConsentFaydaCallbackRoute
+  '/doctor/visits/$visitId': typeof DoctorVisitsVisitIdRoute
   '/consent/requests/$requestId/waiting': typeof ConsentRequestsRequestIdWaitingRoute
 }
 export interface FileRoutesById {
@@ -153,6 +161,7 @@ export interface FileRoutesById {
   '/consent/request': typeof ConsentRequestRoute
   '/consent/approval/$requestId': typeof ConsentApprovalRequestIdRoute
   '/consent/fayda/callback': typeof ConsentFaydaCallbackRoute
+  '/doctor/visits/$visitId': typeof DoctorVisitsVisitIdRoute
   '/consent/requests/$requestId/waiting': typeof ConsentRequestsRequestIdWaitingRoute
 }
 export interface FileRouteTypes {
@@ -172,6 +181,7 @@ export interface FileRouteTypes {
     | '/consent/request'
     | '/consent/approval/$requestId'
     | '/consent/fayda/callback'
+    | '/doctor/visits/$visitId'
     | '/consent/requests/$requestId/waiting'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -189,6 +199,7 @@ export interface FileRouteTypes {
     | '/consent/request'
     | '/consent/approval/$requestId'
     | '/consent/fayda/callback'
+    | '/doctor/visits/$visitId'
     | '/consent/requests/$requestId/waiting'
   id:
     | '__root__'
@@ -206,6 +217,7 @@ export interface FileRouteTypes {
     | '/consent/request'
     | '/consent/approval/$requestId'
     | '/consent/fayda/callback'
+    | '/doctor/visits/$visitId'
     | '/consent/requests/$requestId/waiting'
   fileRoutesById: FileRoutesById
 }
@@ -224,6 +236,7 @@ export interface RootRouteChildren {
   ConsentRequestRoute: typeof ConsentRequestRoute
   ConsentApprovalRequestIdRoute: typeof ConsentApprovalRequestIdRoute
   ConsentFaydaCallbackRoute: typeof ConsentFaydaCallbackRoute
+  DoctorVisitsVisitIdRoute: typeof DoctorVisitsVisitIdRoute
   ConsentRequestsRequestIdWaitingRoute: typeof ConsentRequestsRequestIdWaitingRoute
 }
 
@@ -327,6 +340,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ConsentFaydaCallbackRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/doctor/visits/$visitId': {
+      id: '/doctor/visits/$visitId'
+      path: '/doctor/visits/$visitId'
+      fullPath: '/doctor/visits/$visitId'
+      preLoaderRoute: typeof DoctorVisitsVisitIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/consent/requests/$requestId/waiting': {
       id: '/consent/requests/$requestId/waiting'
       path: '/consent/requests/$requestId/waiting'
@@ -352,6 +372,7 @@ const rootRouteChildren: RootRouteChildren = {
   ConsentRequestRoute: ConsentRequestRoute,
   ConsentApprovalRequestIdRoute: ConsentApprovalRequestIdRoute,
   ConsentFaydaCallbackRoute: ConsentFaydaCallbackRoute,
+  DoctorVisitsVisitIdRoute: DoctorVisitsVisitIdRoute,
   ConsentRequestsRequestIdWaitingRoute: ConsentRequestsRequestIdWaitingRoute,
 }
 export const routeTree = rootRouteImport

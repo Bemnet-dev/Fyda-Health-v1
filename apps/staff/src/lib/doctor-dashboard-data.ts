@@ -34,6 +34,7 @@ export interface QueuePatient {
   medicines: Medicine[]
   labTrends: LabTrend[]
   consentSecondsLeft: number
+  consentExpiresAt?: string | null
 }
 
 export interface AttentionItem {

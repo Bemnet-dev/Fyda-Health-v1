@@ -1,5 +1,6 @@
+import { Button } from '@fyda/ui/components/button'
 import { useTranslation } from '@fyda/i18n'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import {
   Building2,
   CalendarDays,
@@ -9,7 +10,7 @@ import {
   Stethoscope,
   Users,
 } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { DoctorAnalyticsPanel } from '../components/doctor/analytics'
 import { PatientPanel } from '../components/doctor/patient-panel'
 import { QueueTable } from '../components/doctor/queue-table'
@@ -17,10 +18,9 @@ import {
   DEMO_ANALYTICS,
   DEMO_ATTENTION,
   DEMO_DASHBOARD_STATS,
-  DEMO_QUEUE,
-  findQueuePatient,
   type AttentionItem,
 } from '../lib/doctor-dashboard-data'
+import { useDoctorQueue } from '../lib/doctor-queue'
 import { requireDoctor } from '../lib/doctor-route'
 import { useStaffSession } from '../lib/session'
 
@@ -215,10 +215,9 @@ function AttentionPanel({ items }: { items: readonly AttentionItem[] }) {
 function DoctorDashboardPage() {
   const { t, i18n } = useTranslation()
   const session = useStaffSession()
-  const [selectedPatientId, setSelectedPatientId] = useState<string | null>(
-    DEMO_QUEUE[0]?.patientId ?? null,
-  )
-  const selectedPatient = findQueuePatient(selectedPatientId)
+  const navigate = useNavigate()
+  const { patients, isLoading, error, refetch } = useDoctorQueue()
+  const selectedPatient = patients[0] ?? null
   const doctorName = session?.fullName ?? t('doctor.doctor')
   const facilityName = session?.facilityName ?? 'Fyda Health Central'
   const dateLabel = new Intl.DateTimeFormat(
@@ -227,7 +226,7 @@ function DoctorDashboardPage() {
   ).format(new Date())
   const attentionShare = Math.min(
     1,
-    DEMO_ATTENTION.length / Math.max(1, DEMO_ATTENTION.length + DEMO_QUEUE.length),
+    DEMO_ATTENTION.length / Math.max(1, DEMO_ATTENTION.length + patients.length),
   )
 
   return (
@@ -326,15 +325,45 @@ function DoctorDashboardPage() {
               subtitle={t('doctor.queueDescription')}
               actions={
                 <span className="rounded-full bg-[#E6F5FF] px-2.5 py-1 text-xs font-medium whitespace-nowrap text-[#0077CC]">
-                  {DEMO_QUEUE.length} {t('doctor.waiting')}
+                  {patients.length} {t('doctor.waiting')}
                 </span>
               }
             >
-              <QueueTable
-                patients={DEMO_QUEUE}
-                selectedId={selectedPatientId}
-                onOpen={(patient) => setSelectedPatientId(patient.patientId)}
-              />
+              {isLoading ? (
+                <p role="status" className="text-sm text-slate-600">
+                  {t('doctor.queueLoading')}
+                </p>
+              ) : error ? (
+                <div
+                  role="alert"
+                  className="flex flex-col items-start gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-900"
+                >
+                  <p>{t('doctor.queueError')}</p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={refetch}
+                  >
+                    {t('visitWorkspace.retry')}
+                  </Button>
+                </div>
+              ) : patients.length === 0 ? (
+                <p className="text-sm text-slate-600">
+                  {t('doctor.queueEmpty')}
+                </p>
+              ) : (
+                <QueueTable
+                  patients={patients}
+                  selectedId={selectedPatient?.patientId ?? null}
+                  onOpen={(patient) => {
+                    void navigate({
+                      to: '/doctor/visits/$visitId',
+                      params: { visitId: patient.visitId },
+                    })
+                  }}
+                />
+              )}
             </Panel>
 
             <DoctorAnalyticsPanel analytics={DEMO_ANALYTICS} />
