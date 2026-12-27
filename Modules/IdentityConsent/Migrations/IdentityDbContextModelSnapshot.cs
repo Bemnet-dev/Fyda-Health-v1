@@ -401,13 +401,26 @@ namespace FydaHealth.Api.Modules.IdentityConsent.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("expires_at");
 
+                    b.Property<Guid>("FacilityIdSnapshot")
+                        .HasColumnType("uuid")
+                        .HasColumnName("facility_id_snapshot");
+
                     b.Property<Guid>("FamilyId")
                         .HasColumnType("uuid")
                         .HasColumnName("family_id");
 
+                    b.Property<Guid?>("ReplacedByTokenId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("replaced_by_token_id");
+
                     b.Property<DateTimeOffset?>("RevokedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("revoked_at");
+
+                    b.Property<string>("RoleSnapshot")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("role_snapshot");
 
                     b.Property<Guid>("StaffUserId")
                         .HasColumnType("uuid")
@@ -430,6 +443,9 @@ namespace FydaHealth.Api.Modules.IdentityConsent.Migrations
 
                     b.HasIndex("FamilyId")
                         .HasDatabaseName("ix_staff_refresh_tokens_family_id");
+
+                    b.HasIndex("ReplacedByTokenId")
+                        .HasDatabaseName("ix_staff_refresh_tokens_replaced_by_token_id");
 
                     b.HasIndex("TokenHash")
                         .IsUnique()

@@ -89,8 +89,12 @@ public sealed class StaffAuthController(
             return Unauthorized();
         }
 
-        var token = tokenService.CreateStaffToken(staff);
-        var refreshToken = await refreshTokenService.IssueAsync(staff.Id, cancellationToken);
+        var refreshToken = await refreshTokenService.IssueAsync(
+            staff.Id,
+            staff.Role,
+            staff.FacilityId,
+            cancellationToken);
+        var token = tokenService.CreateStaffToken(staff, refreshToken.IssuedAt);
         await auditLogger.RecordAsync(AuditEvent.Create(
             timeProvider.GetUtcNow(),
             "staff.mfa",
@@ -135,6 +139,8 @@ public sealed class StaffAuthController(
                 "staff.refresh",
                 "denied",
                 actorId: rotation.StaffId,
+                actorRole: rotation.RoleSnapshot,
+                facilityId: rotation.FacilityIdSnapshot,
                 details: detail), cancellationToken);
 
             return Unauthorized();
@@ -149,21 +155,39 @@ public sealed class StaffAuthController(
                 "staff.refresh",
                 "denied",
                 actorId: rotation.StaffId,
-                actorRole: staff?.Role,
-                facilityId: staff?.FacilityId,
+                actorRole: staff?.Role ?? rotation.RoleSnapshot,
+                facilityId: staff?.FacilityId ?? rotation.FacilityIdSnapshot,
                 details: "Staff account inactive."), cancellationToken);
 
             return Unauthorized();
         }
 
-        var token = tokenService.CreateStaffToken(staff);
+        if (!string.Equals(staff.Role, rotation.RoleSnapshot, StringComparison.Ordinal) ||
+            staff.FacilityId != rotation.FacilityIdSnapshot)
+        {
+            await refreshTokenService.RevokeAllForStaffAsync(staff.Id, cancellationToken);
+            await auditLogger.RecordAsync(AuditEvent.Create(
+                timeProvider.GetUtcNow(),
+                "staff.refresh",
+                "denied",
+                actorId: staff.Id,
+                actorRole: staff.Role,
+                facilityId: staff.FacilityId,
+                details: "Staff role or facility changed; refresh tokens revoked."), cancellationToken);
+
+            return Unauthorized();
+        }
+
+        var token = tokenService.CreateStaffToken(staff, rotation.RefreshToken.IssuedAt);
         await auditLogger.RecordAsync(AuditEvent.Create(
             timeProvider.GetUtcNow(),
             "staff.refresh",
-            "rotated",
+            rotation.IsGraceReplay ? "grace-replay" : "rotated",
             actorId: staff.Id,
             actorRole: staff.Role,
-            facilityId: staff.FacilityId), cancellationToken);
+            facilityId: staff.FacilityId,
+            details: rotation.IsGraceReplay ? "Grace window returned the previously rotated pair." : null),
+            cancellationToken);
 
         return Ok(new AuthTokenResponseDTO
         {
@@ -177,6 +201,32 @@ public sealed class StaffAuthController(
             RefreshToken = rotation.RefreshToken.Token,
             RefreshTokenExpiresAt = rotation.RefreshToken.ExpiresAt
         });
+    }
+
+    [HttpPost("logout")]
+    [AllowAnonymous]
+    public async Task<IActionResult> Logout(
+        [FromBody] StaffRefreshDTO dto,
+        CancellationToken cancellationToken)
+    {
+        if (dto is null || string.IsNullOrWhiteSpace(dto.RefreshToken))
+        {
+            return NoContent();
+        }
+
+        var revoked = await refreshTokenService.RevokeSessionAsync(dto.RefreshToken, cancellationToken);
+        if (revoked is not null)
+        {
+            await auditLogger.RecordAsync(AuditEvent.Create(
+                timeProvider.GetUtcNow(),
+                "staff.logout",
+                "revoked",
+                actorId: revoked.StaffUserId,
+                actorRole: revoked.RoleSnapshot,
+                facilityId: revoked.FacilityIdSnapshot), cancellationToken);
+        }
+
+        return NoContent();
     }
 
     [HttpPost("password-reset")]

@@ -357,6 +357,9 @@ public sealed class ConsentRequestsControllerTests
 
     private sealed class TestTokenService(TimeProvider timeProvider) : ITokenService
     {
+        public IssuedToken CreateStaffToken(StaffUser user, DateTimeOffset issuedAt) =>
+            new($"access-{user.Id}-{issuedAt:O}", issuedAt.AddMinutes(15));
+
         public IssuedToken CreateStaffToken(StaffUser user) =>
             new("test-staff-token", timeProvider.GetUtcNow().AddMinutes(15));
 

@@ -144,6 +144,7 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options) : Db
             });
             entity.HasKey(t => t.Id).HasName("pk_staff_refresh_tokens");
             entity.Property(t => t.TokenHash).IsRequired();
+            entity.Property(t => t.RoleSnapshot).IsRequired();
             entity.HasIndex(t => t.TokenHash)
                 .IsUnique()
                 .HasDatabaseName("ux_staff_refresh_tokens_token_hash");
@@ -153,6 +154,8 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options) : Db
                 .HasDatabaseName("ix_staff_refresh_tokens_family_id");
             entity.HasIndex(t => t.ExpiresAt)
                 .HasDatabaseName("ix_staff_refresh_tokens_expires_at");
+            entity.HasIndex(t => t.ReplacedByTokenId)
+                .HasDatabaseName("ix_staff_refresh_tokens_replaced_by_token_id");
         });
     }
 }

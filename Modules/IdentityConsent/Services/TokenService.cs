@@ -16,10 +16,18 @@ public sealed class TokenService(
     private const string AccessTokenType = "access";
     private readonly JwtOptions _options = options.Value;
 
-    public IssuedToken CreateStaffToken(StaffUser user)
+    public IssuedToken CreateStaffToken(StaffUser user) =>
+        CreateStaffToken(user, timeProvider.GetUtcNow());
+
+    /// <summary>
+    /// Creates a staff access token at an explicit issued-at instant so a refresh grace-window
+    /// replay can reconstruct the exact same access/refresh pair that was already issued.
+    /// </summary>
+    public IssuedToken CreateStaffToken(StaffUser user, DateTimeOffset issuedAt)
     {
         return CreateToken(
             StaffClaims(user).Append(new Claim(TokenTypeClaim, AccessTokenType)),
+            issuedAt,
             TimeSpan.FromMinutes(_options.TokenLifetimeMinutes));
     }
 
@@ -31,7 +39,7 @@ public sealed class TokenService(
             new Claim(JwtRegisteredClaimNames.Name, fullName),
             new Claim("role", Shared.Authorization.AuthorizationRoles.Patient),
             new Claim(TokenTypeClaim, AccessTokenType)
-        ], TimeSpan.FromMinutes(_options.TokenLifetimeMinutes));
+        ], timeProvider.GetUtcNow(), TimeSpan.FromMinutes(_options.TokenLifetimeMinutes));
     }
 
     private static IEnumerable<Claim> StaffClaims(StaffUser user) =>
@@ -42,9 +50,8 @@ public sealed class TokenService(
         new Claim("facility_id", user.FacilityId.ToString())
     ];
 
-    private IssuedToken CreateToken(IEnumerable<Claim> claims, TimeSpan lifetime)
+    private IssuedToken CreateToken(IEnumerable<Claim> claims, DateTimeOffset now, TimeSpan lifetime)
     {
-        var now = timeProvider.GetUtcNow();
         var expiresAt = now.Add(lifetime);
         var credentials = new SigningCredentials(
             new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_options.SigningKey)),

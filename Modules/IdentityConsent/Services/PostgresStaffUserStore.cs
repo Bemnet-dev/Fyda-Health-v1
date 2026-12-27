@@ -4,8 +4,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace FaydHealth.Api.Modules.IdentityConsent.Services;
 
-public sealed class PostgresStaffUserStore(IdentityDbContext db) : IStaffUserStore
+public sealed class PostgresStaffUserStore(
+    IdentityDbContext db,
+    TimeProvider? timeProvider = null) : IStaffUserStore
 {
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
+
     public async Task<StaffUser?> FindByPhoneAsync(string phoneNumber, CancellationToken cancellationToken = default)
     {
         var normalized = IdentityNormalization.NormalizePhone(phoneNumber);
@@ -37,22 +41,44 @@ public sealed class PostgresStaffUserStore(IdentityDbContext db) : IStaffUserSto
 
     public async Task UpdateAsync(StaffUser user, CancellationToken cancellationToken = default)
     {
-        var normalizedPhone = IdentityNormalization.NormalizePhone(user.PhoneNumber);
-        var updated = await db.StaffUsers
-            .Where(existing => existing.Id == user.Id)
-            .ExecuteUpdateAsync(setters => setters
-                .SetProperty(existing => existing.FullName, user.FullName)
-                .SetProperty(existing => existing.PhoneNumber, user.PhoneNumber)
-                .SetProperty(existing => existing.NormalizedPhone, normalizedPhone)
-                .SetProperty(existing => existing.PasswordHash, user.PasswordHash)
-                .SetProperty(existing => existing.Role, user.Role)
-                .SetProperty(existing => existing.FacilityId, user.FacilityId)
-                .SetProperty(existing => existing.IsActive, user.IsActive), cancellationToken);
+        var existing = await db.StaffUsers
+            .FirstOrDefaultAsync(candidate => candidate.Id == user.Id, cancellationToken);
 
-        if (updated == 0)
+        if (existing is null)
         {
             await AddAsync(user, cancellationToken);
+            return;
         }
+
+        var entry = db.Entry(existing);
+        var originalRole = entry.Property(candidate => candidate.Role).OriginalValue;
+        var originalFacilityId = entry.Property(candidate => candidate.FacilityId).OriginalValue;
+        var accessContextChanged =
+            !user.IsActive ||
+            !string.Equals(originalRole, user.Role, StringComparison.Ordinal) ||
+            originalFacilityId != user.FacilityId;
+
+        existing.FullName = user.FullName;
+        existing.PhoneNumber = user.PhoneNumber;
+        existing.NormalizedPhone = IdentityNormalization.NormalizePhone(user.PhoneNumber);
+        existing.PasswordHash = user.PasswordHash;
+        existing.Role = user.Role;
+        existing.FacilityId = user.FacilityId;
+        existing.IsActive = user.IsActive;
+
+        if (accessContextChanged)
+        {
+            var now = _timeProvider.GetUtcNow();
+            var tokens = await db.StaffRefreshTokens
+                .Where(token => token.StaffUserId == user.Id && token.RevokedAt == null)
+                .ToListAsync(cancellationToken);
+            foreach (var token in tokens)
+            {
+                token.RevokedAt = now;
+            }
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
     }
 
     public async Task<IReadOnlyList<StaffUser>> ListAsync(CancellationToken cancellationToken = default)

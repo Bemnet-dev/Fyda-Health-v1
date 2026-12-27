@@ -5,6 +5,7 @@ namespace FaydHealth.Api.Modules.IdentityConsent.Services;
 public interface ITokenService
 {
     IssuedToken CreateStaffToken(StaffUser user);
+    IssuedToken CreateStaffToken(StaffUser user, DateTimeOffset issuedAt);
     IssuedToken CreatePatientToken(Guid patientId, string fullName);
 }
 

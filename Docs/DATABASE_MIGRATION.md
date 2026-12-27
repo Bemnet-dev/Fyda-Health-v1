@@ -34,12 +34,29 @@ secrets or environment variables (`ConnectionStrings__FydaHealth`, `Jwt__Signing
   access log reads persisted identity events through `IAuditLogReader`.
 - `ActorContext` treats the host's `Admin` role as `SuperAdmin` so clinical-record
   super-admin checks match JWT roles.
-- Staff refresh tokens are opaque 256-bit random values stored only as SHA-256 hashes in
-  `identity.staff_refresh_tokens` (`AddStaffRefreshTokens` migration); raw tokens are never
-  persisted or logged. Each token is single-use: refresh locks the row with
-  `SELECT ... FOR UPDATE`, marks it used and issues a replacement in the same family.
-  Replaying a used token revokes the whole family, expired/revoked/unknown tokens are
-  rejected, and password reset revokes all refresh tokens for the staff account.
+- Staff refresh tokens are opaque 256-bit values stored only as SHA-256 hashes in
+  `identity.staff_refresh_tokens` (`AddStaffRefreshTokens` and
+  `AddStaffRefreshTokenGraceAndSnapshots` migrations); raw tokens are never persisted or
+  logged. Raw values are derived server-side with HMAC-SHA256 from the signing key and the
+  token row id so a grace-window replay can return the same rotated pair without storing
+  the raw token. Each token stores a role and facility snapshot; refresh rejects and
+  revokes the account's tokens if either changed. Each token is single-use: refresh locks
+  the row with `SELECT ... FOR UPDATE`, marks it used and issues a replacement in the same
+  family. For `Jwt:RefreshTokenGraceSeconds` (default 15, allowed 10-30) a duplicate
+  refresh returns the same replacement access/refresh pair; reuse after that window
+  revokes the whole family and records a `staff.refresh` audit event. Expired, revoked,
+  unknown, or inactive-staff tokens are rejected. Logout revokes the presented session
+  family and records `staff.logout`; password reset and staff deactivation, role, or
+  facility changes revoke all refresh tokens for the staff account.
+
+## Backlog
+
+- Migrate staff refresh-token transport to an `HttpOnly`, `Secure`, `SameSite` cookie scoped
+  to `/api/v1/auth/staff` with CSRF/origin protection and server-side session restore.
+  Update `/auth/staff/refresh` and `/auth/staff/logout` to read and clear the cookie and
+  add cookie-specific tests. Until then the frontend keeps refresh tokens in memory only
+  (never `localStorage`, `sessionStorage`, or IndexedDB), so a page reload or new tab
+  requires signing in again.
 
 ## Phase 5 conventions
 

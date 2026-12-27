@@ -1,3 +1,4 @@
+using System.IdentityModel.Tokens.Jwt;
 using FaydHealth.Api.Configuration;
 using FaydHealth.Api.Modules.IdentityConsent.Controllers;
 using FaydHealth.Api.Modules.IdentityConsent.DTOs;
@@ -7,6 +8,7 @@ using FaydHealth.Api.Shared.Auditing;
 using FaydHealth.Api.Shared.Authorization;
 using FaydHealth.Api.Shared.Notifications;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -40,6 +42,7 @@ public sealed class StaffAuthControllerTests
         Assert.Equal(Now.AddDays(7).AddMinutes(1), next.RefreshTokenExpiresAt);
         Assert.Equal(2, setup.RefreshTokens.Tokens.Count);
 
+        setup.Clock.Advance(TimeSpan.FromSeconds(16));
         var replay = await setup.Controller.Refresh(
             new StaffRefreshDTO { RefreshToken = session.RefreshToken! },
             CancellationToken.None);
@@ -54,6 +57,203 @@ public sealed class StaffAuthControllerTests
             auditEvent.Action == "staff.refresh" &&
             auditEvent.Outcome == "denied" &&
             auditEvent.Details?.Contains("reuse", StringComparison.OrdinalIgnoreCase) == true);
+    }
+
+    [Fact]
+    public async Task RefreshGraceWindowReturnsSamePairThenLaterReuseRevokesAndAudits()
+    {
+        var setup = await CreateSetupAsync();
+        var session = await SignInAsync(setup.Controller);
+
+        setup.Clock.Advance(TimeSpan.FromMinutes(1));
+        var rotated = await setup.Controller.Refresh(
+            new StaffRefreshDTO { RefreshToken = session.RefreshToken! },
+            CancellationToken.None);
+        var next = Assert.IsType<AuthTokenResponseDTO>(
+            Assert.IsType<OkObjectResult>(rotated.Result).Value);
+
+        setup.Clock.Advance(TimeSpan.FromSeconds(10));
+        var grace = await setup.Controller.Refresh(
+            new StaffRefreshDTO { RefreshToken = session.RefreshToken! },
+            CancellationToken.None);
+        var replayed = Assert.IsType<AuthTokenResponseDTO>(
+            Assert.IsType<OkObjectResult>(grace.Result).Value);
+
+        Assert.Equal(next.AccessToken, replayed.AccessToken);
+        Assert.Equal(next.RefreshToken, replayed.RefreshToken);
+        Assert.Equal(next.ExpiresAt, replayed.ExpiresAt);
+        Assert.Equal(next.RefreshTokenExpiresAt, replayed.RefreshTokenExpiresAt);
+        Assert.Equal(2, setup.RefreshTokens.Tokens.Count);
+        Assert.All(setup.RefreshTokens.Tokens, token => Assert.Null(token.RevokedAt));
+        Assert.Contains(setup.Audit.Events, auditEvent =>
+            auditEvent.Action == "staff.refresh" &&
+            auditEvent.Outcome == "grace-replay");
+
+        setup.Clock.Advance(TimeSpan.FromSeconds(6));
+        var reuse = await setup.Controller.Refresh(
+            new StaffRefreshDTO { RefreshToken = session.RefreshToken! },
+            CancellationToken.None);
+
+        Assert.IsType<UnauthorizedResult>(reuse.Result);
+        Assert.All(setup.RefreshTokens.Tokens, token => Assert.NotNull(token.RevokedAt));
+        Assert.Contains(setup.Audit.Events, auditEvent =>
+            auditEvent.Action == "staff.refresh" &&
+            auditEvent.Outcome == "denied" &&
+            auditEvent.Details?.Contains("reuse", StringComparison.OrdinalIgnoreCase) == true);
+    }
+
+    [Fact]
+    public async Task AccessTokenIsRejectedAtRefreshEndpoint()
+    {
+        var setup = await CreateSetupAsync();
+        var session = await SignInAsync(setup.Controller);
+
+        var result = await setup.Controller.Refresh(
+            new StaffRefreshDTO { RefreshToken = session.AccessToken },
+            CancellationToken.None);
+
+        Assert.IsType<UnauthorizedResult>(result.Result);
+        Assert.Contains(setup.Audit.Events, auditEvent =>
+            auditEvent.Action == "staff.refresh" &&
+            auditEvent.Outcome == "denied" &&
+            auditEvent.Details == "Invalid refresh token.");
+        Assert.All(setup.RefreshTokens.Tokens, token => Assert.Null(token.RevokedAt));
+    }
+
+    [Fact]
+    public async Task OpaqueRefreshTokenIsRejectedAsJwtBearerToken()
+    {
+        var setup = await CreateSetupAsync();
+        var session = await SignInAsync(setup.Controller);
+        var handler = new JwtSecurityTokenHandler();
+
+        Assert.True(handler.CanReadToken(session.AccessToken));
+        Assert.False(handler.CanReadToken(session.RefreshToken!));
+        Assert.ThrowsAny<Exception>(() => handler.ReadJwtToken(session.RefreshToken!));
+    }
+
+    [Fact]
+    public async Task RefreshRejectsRoleChangeAndRevokesAllStaffTokens()
+    {
+        var setup = await CreateSetupAsync();
+        var session = await SignInAsync(setup.Controller);
+        setup.Staff.Role = AuthorizationRoles.Nurse;
+
+        var result = await setup.Controller.Refresh(
+            new StaffRefreshDTO { RefreshToken = session.RefreshToken! },
+            CancellationToken.None);
+
+        Assert.IsType<UnauthorizedResult>(result.Result);
+        Assert.All(setup.RefreshTokens.Tokens, token => Assert.NotNull(token.RevokedAt));
+        Assert.Contains(setup.Audit.Events, auditEvent =>
+            auditEvent.Action == "staff.refresh" &&
+            auditEvent.Outcome == "denied" &&
+            auditEvent.Details == "Staff role or facility changed; refresh tokens revoked.");
+    }
+
+    [Fact]
+    public async Task RefreshRejectsFacilityChangeAndRevokesAllStaffTokens()
+    {
+        var setup = await CreateSetupAsync();
+        var session = await SignInAsync(setup.Controller);
+        setup.Staff.FacilityId = Guid.Parse("99999999-9999-9999-9999-999999999999");
+
+        var result = await setup.Controller.Refresh(
+            new StaffRefreshDTO { RefreshToken = session.RefreshToken! },
+            CancellationToken.None);
+
+        Assert.IsType<UnauthorizedResult>(result.Result);
+        Assert.All(setup.RefreshTokens.Tokens, token => Assert.NotNull(token.RevokedAt));
+        Assert.Contains(setup.Audit.Events, auditEvent =>
+            auditEvent.Action == "staff.refresh" &&
+            auditEvent.Outcome == "denied" &&
+            auditEvent.Details == "Staff role or facility changed; refresh tokens revoked.");
+    }
+
+    [Fact]
+    public async Task LogoutRevokesOnlyPresentedSessionFamilyAndWritesAudit()
+    {
+        var setup = await CreateSetupAsync();
+        var first = await SignInAsync(setup.Controller);
+        var second = await SignInAsync(setup.Controller);
+        var firstFamily = setup.RefreshTokens.Tokens
+            .Single(token => token.RawToken == first.RefreshToken).FamilyId;
+        var secondFamily = setup.RefreshTokens.Tokens
+            .Single(token => token.RawToken == second.RefreshToken).FamilyId;
+
+        var result = await setup.Controller.Logout(
+            new StaffRefreshDTO { RefreshToken = first.RefreshToken! },
+            CancellationToken.None);
+
+        Assert.IsType<NoContentResult>(result);
+        Assert.All(
+            setup.RefreshTokens.Tokens.Where(token => token.FamilyId == firstFamily),
+            token => Assert.NotNull(token.RevokedAt));
+        Assert.All(
+            setup.RefreshTokens.Tokens.Where(token => token.FamilyId == secondFamily),
+            token => Assert.Null(token.RevokedAt));
+        Assert.Contains(setup.Audit.Events, auditEvent =>
+            auditEvent.Action == "staff.logout" &&
+            auditEvent.Outcome == "revoked" &&
+            auditEvent.ActorId == setup.Staff.Id);
+
+        var loggedOutRefresh = await setup.Controller.Refresh(
+            new StaffRefreshDTO { RefreshToken = first.RefreshToken! },
+            CancellationToken.None);
+        Assert.IsType<UnauthorizedResult>(loggedOutRefresh.Result);
+
+        var secondRefresh = await setup.Controller.Refresh(
+            new StaffRefreshDTO { RefreshToken = second.RefreshToken! },
+            CancellationToken.None);
+        Assert.IsType<OkObjectResult>(secondRefresh.Result);
+    }
+
+    [Fact]
+    public async Task StaffStoreUpdateRevokesRefreshTokensOnDeactivationRoleOrFacilityChange()
+    {
+        await AssertStoreUpdateRevokesAsync(staff => staff.IsActive = false);
+        await AssertStoreUpdateRevokesAsync(staff => staff.Role = AuthorizationRoles.Nurse);
+        await AssertStoreUpdateRevokesAsync(staff => staff.FacilityId = Guid.NewGuid());
+    }
+
+    private static async Task AssertStoreUpdateRevokesAsync(Action<StaffUser> change)
+    {
+        var options = new DbContextOptionsBuilder<IdentityDbContext>()
+            .UseInMemoryDatabase($"staff-store-tests-{Guid.NewGuid()}")
+            .Options;
+        await using var db = new IdentityDbContext(options);
+        var staff = new StaffUser
+        {
+            Id = Guid.NewGuid(),
+            FullName = "Dr. Test",
+            PhoneNumber = "0911000099",
+            PasswordHash = "hash",
+            Role = AuthorizationRoles.Doctor,
+            FacilityId = FacilityId,
+            IsActive = true
+        };
+        var token = new StaffRefreshToken
+        {
+            Id = Guid.NewGuid(),
+            StaffUserId = staff.Id,
+            FamilyId = Guid.NewGuid(),
+            TokenHash = Guid.NewGuid().ToString("N"),
+            RoleSnapshot = staff.Role,
+            FacilityIdSnapshot = staff.FacilityId,
+            CreatedAt = Now,
+            ExpiresAt = Now.AddDays(7)
+        };
+        db.StaffUsers.Add(staff);
+        db.StaffRefreshTokens.Add(token);
+        await db.SaveChangesAsync();
+        db.Entry(staff).State = EntityState.Detached;
+
+        change(staff);
+        var store = new PostgresStaffUserStore(db, new FixedTimeProvider(Now));
+        await store.UpdateAsync(staff);
+
+        var updated = await db.StaffRefreshTokens.AsNoTracking().SingleAsync(item => item.Id == token.Id);
+        Assert.NotNull(updated.RevokedAt);
     }
 
     [Fact]
@@ -185,6 +385,11 @@ public sealed class StaffAuthControllerTests
         public override DateTimeOffset GetUtcNow() => _now;
 
         public void Advance(TimeSpan duration) => _now = _now.Add(duration);
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
     }
 
     private sealed class NullNotificationSender : INotificationSender

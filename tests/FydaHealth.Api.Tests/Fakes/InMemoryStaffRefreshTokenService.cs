@@ -4,10 +4,13 @@ namespace FaydHealth.Api.Modules.IdentityConsent.Services;
 
 public sealed class InMemoryStaffRefreshTokenService(
     TimeProvider timeProvider,
-    TimeSpan? lifetime = null) : IStaffRefreshTokenService
+    TimeSpan? lifetime = null,
+    TimeSpan? graceWindow = null) : IStaffRefreshTokenService
 {
     private static readonly TimeSpan DefaultLifetime = TimeSpan.FromDays(7);
+    private static readonly TimeSpan DefaultGraceWindow = TimeSpan.FromSeconds(15);
     private readonly TimeSpan _lifetime = lifetime ?? DefaultLifetime;
+    private readonly TimeSpan _graceWindow = graceWindow ?? DefaultGraceWindow;
     private readonly Dictionary<string, TokenRecord> _tokens = new(StringComparer.Ordinal);
     private readonly object _sync = new();
 
@@ -22,13 +25,20 @@ public sealed class InMemoryStaffRefreshTokenService(
         }
     }
 
-    public Task<IssuedRefreshToken> IssueAsync(Guid staffId, CancellationToken cancellationToken = default)
+    public Task<IssuedRefreshToken> IssueAsync(
+        Guid staffId,
+        string roleSnapshot,
+        Guid facilityIdSnapshot,
+        CancellationToken cancellationToken = default)
     {
         lock (_sync)
         {
-            var issued = Create(staffId, Guid.NewGuid(), timeProvider.GetUtcNow());
-            _tokens[issued.RawToken] = issued.Record;
-            return Task.FromResult(new IssuedRefreshToken(issued.RawToken, issued.Record.ExpiresAt));
+            var issued = Create(staffId, Guid.NewGuid(), roleSnapshot, facilityIdSnapshot, timeProvider.GetUtcNow());
+            _tokens[issued.Record.RawToken] = issued.Record;
+            return Task.FromResult(new IssuedRefreshToken(
+                issued.Record.RawToken,
+                issued.Record.ExpiresAt,
+                issued.Record.CreatedAt));
         }
     }
 
@@ -40,21 +50,47 @@ public sealed class InMemoryStaffRefreshTokenService(
         {
             if (string.IsNullOrWhiteSpace(refreshToken) || !_tokens.TryGetValue(refreshToken, out var existing))
             {
-                return Task.FromResult(new StaffRefreshRotationResult(StaffRefreshRotationStatus.Invalid, null, null));
+                return Task.FromResult(new StaffRefreshRotationResult(
+                    StaffRefreshRotationStatus.Invalid,
+                    null,
+                    null));
             }
 
             var now = timeProvider.GetUtcNow();
             if (existing.UsedAt is not null)
             {
-                foreach (var token in _tokens.Values.Where(token => token.FamilyId == existing.FamilyId))
+                if (now >= existing.UsedAt.Value &&
+                    now - existing.UsedAt.Value <= _graceWindow &&
+                    existing.ReplacedByTokenId is Guid replacementId)
                 {
-                    token.RevokedAt ??= now;
+                    var replacement = _tokens.Values.FirstOrDefault(token => token.Id == replacementId);
+                    if (replacement is not null &&
+                        replacement.FamilyId == existing.FamilyId &&
+                        replacement.StaffUserId == existing.StaffUserId &&
+                        replacement.UsedAt is null &&
+                        replacement.RevokedAt is null &&
+                        replacement.ExpiresAt > now)
+                    {
+                        return Task.FromResult(new StaffRefreshRotationResult(
+                            StaffRefreshRotationStatus.Success,
+                            existing.StaffUserId,
+                            new IssuedRefreshToken(
+                                replacement.RawToken,
+                                replacement.ExpiresAt,
+                                replacement.CreatedAt),
+                            existing.RoleSnapshot,
+                            existing.FacilityIdSnapshot,
+                            IsGraceReplay: true));
+                    }
                 }
 
+                RevokeFamily(existing.FamilyId, now);
                 return Task.FromResult(new StaffRefreshRotationResult(
                     StaffRefreshRotationStatus.Reused,
                     existing.StaffUserId,
-                    null));
+                    null,
+                    existing.RoleSnapshot,
+                    existing.FacilityIdSnapshot));
             }
 
             if (existing.RevokedAt is not null)
@@ -62,7 +98,9 @@ public sealed class InMemoryStaffRefreshTokenService(
                 return Task.FromResult(new StaffRefreshRotationResult(
                     StaffRefreshRotationStatus.Invalid,
                     existing.StaffUserId,
-                    null));
+                    null,
+                    existing.RoleSnapshot,
+                    existing.FacilityIdSnapshot));
             }
 
             if (existing.ExpiresAt <= now)
@@ -71,16 +109,48 @@ public sealed class InMemoryStaffRefreshTokenService(
                 return Task.FromResult(new StaffRefreshRotationResult(
                     StaffRefreshRotationStatus.Expired,
                     existing.StaffUserId,
-                    null));
+                    null,
+                    existing.RoleSnapshot,
+                    existing.FacilityIdSnapshot));
             }
 
             existing.UsedAt = now;
-            var replacement = Create(existing.StaffUserId, existing.FamilyId, now);
-            _tokens[replacement.RawToken] = replacement.Record;
+            var replacementToken = Create(
+                existing.StaffUserId,
+                existing.FamilyId,
+                existing.RoleSnapshot,
+                existing.FacilityIdSnapshot,
+                now);
+            existing.ReplacedByTokenId = replacementToken.Record.Id;
+            _tokens[replacementToken.Record.RawToken] = replacementToken.Record;
             return Task.FromResult(new StaffRefreshRotationResult(
                 StaffRefreshRotationStatus.Success,
                 existing.StaffUserId,
-                new IssuedRefreshToken(replacement.RawToken, replacement.Record.ExpiresAt)));
+                new IssuedRefreshToken(
+                    replacementToken.Record.RawToken,
+                    replacementToken.Record.ExpiresAt,
+                    replacementToken.Record.CreatedAt),
+                existing.RoleSnapshot,
+                existing.FacilityIdSnapshot));
+        }
+    }
+
+    public Task<RevokedRefreshSession?> RevokeSessionAsync(
+        string refreshToken,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_sync)
+        {
+            if (string.IsNullOrWhiteSpace(refreshToken) || !_tokens.TryGetValue(refreshToken, out var existing))
+            {
+                return Task.FromResult<RevokedRefreshSession?>(null);
+            }
+
+            RevokeFamily(existing.FamilyId, timeProvider.GetUtcNow());
+            return Task.FromResult<RevokedRefreshSession?>(new RevokedRefreshSession(
+                existing.StaffUserId,
+                existing.RoleSnapshot,
+                existing.FacilityIdSnapshot));
         }
     }
 
@@ -98,26 +168,54 @@ public sealed class InMemoryStaffRefreshTokenService(
         }
     }
 
-    private (string RawToken, TokenRecord Record) Create(Guid staffId, Guid familyId, DateTimeOffset now)
+    private void RevokeFamily(Guid familyId, DateTimeOffset now)
+    {
+        foreach (var token in _tokens.Values.Where(token => token.FamilyId == familyId))
+        {
+            token.RevokedAt ??= now;
+        }
+    }
+
+    private (TokenRecord Record, bool Created) Create(
+        Guid staffId,
+        Guid familyId,
+        string roleSnapshot,
+        Guid facilityIdSnapshot,
+        DateTimeOffset now)
     {
         var rawToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        var record = new TokenRecord(Guid.NewGuid(), staffId, familyId, now, now.Add(_lifetime));
-        return (rawToken, record);
+        var record = new TokenRecord(
+            Guid.NewGuid(),
+            staffId,
+            familyId,
+            rawToken,
+            roleSnapshot,
+            facilityIdSnapshot,
+            now,
+            now.Add(_lifetime));
+        return (record, true);
     }
 
     public sealed class TokenRecord(
         Guid id,
         Guid staffUserId,
         Guid familyId,
+        string rawToken,
+        string roleSnapshot,
+        Guid facilityIdSnapshot,
         DateTimeOffset createdAt,
         DateTimeOffset expiresAt)
     {
         public Guid Id { get; } = id;
         public Guid StaffUserId { get; } = staffUserId;
         public Guid FamilyId { get; } = familyId;
+        public string RawToken { get; } = rawToken;
+        public string RoleSnapshot { get; } = roleSnapshot;
+        public Guid FacilityIdSnapshot { get; } = facilityIdSnapshot;
         public DateTimeOffset CreatedAt { get; } = createdAt;
         public DateTimeOffset ExpiresAt { get; } = expiresAt;
         public DateTimeOffset? UsedAt { get; set; }
         public DateTimeOffset? RevokedAt { get; set; }
+        public Guid? ReplacedByTokenId { get; set; }
     }
 }
