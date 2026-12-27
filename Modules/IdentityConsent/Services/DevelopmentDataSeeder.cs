@@ -18,6 +18,7 @@ public sealed class DevelopmentDataSeeder(
             ("Nurse Hana Girma", "0911000002", Shared.Authorization.AuthorizationRoles.Nurse),
             ("Lab Tech Yonas Alemu", "0911000003", Shared.Authorization.AuthorizationRoles.LabTechnician),
             ("Pharmacist Meron Bekele", "0911000004", Shared.Authorization.AuthorizationRoles.Pharmacist),
+            ("Pharmacist Rahel Tadesse", "0911000007", Shared.Authorization.AuthorizationRoles.Pharmacist),
             ("Admin Dawit Haile", "0911000005", Shared.Authorization.AuthorizationRoles.FacilityAdmin),
             ("Super Admin", "0911000006", Shared.Authorization.AuthorizationRoles.Admin)
         };

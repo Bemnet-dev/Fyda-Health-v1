@@ -2,6 +2,7 @@ using FydaHealth.Api.Common;
 using FydaHealth.Api.Modules.ClinicalRecords.DTOs;
 using FydaHealth.Api.Modules.Intake.DTOs;
 using FydaHealth.Api.Modules.ClinicalRecords.Services;
+using FaydHealth.Api.Modules.IdentityConsent.Services;
 using Microsoft.AspNetCore.Mvc;
 
 namespace FydaHealth.Api.Modules.Intake.Controllers;
@@ -11,9 +12,39 @@ namespace FydaHealth.Api.Modules.Intake.Controllers;
 /// Consent=Yes except registration; a FAN is only ever accepted in a request BODY.</summary>
 [ApiController]
 [Route("api/v1")]
-public sealed class IntakeController(IClinicalRecordsService service) : ControllerBase
+public sealed class IntakeController(IClinicalRecordsService service, IStaffUserStore staffUserStore) : ControllerBase
 {
     private string Ip() => HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+    /// <summary>Clerk-style lookup by Fayda ID (sent in the BODY so a FAN never appears in a URL).</summary>
+    [HttpPost("patients/lookup")]
+    [ProducesResponseType(typeof(ApiResponse<PatientDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<ApiResponse<PatientDto>>> LookupPatient(LookupPatientRequest request)
+        => Ok(ApiResponse<PatientDto>.Ok(await service.FindPatientByFaydaId(request.FaydaId, ActorContext.FromHttp(HttpContext), Ip(), HttpContext.RequestAborted)));
+
+    /// <summary>Active doctors at the caller's facility, for routing a visit to a doctor's queue.</summary>
+    [HttpGet("doctors")]
+    public async Task<ActionResult<ApiResponse<IReadOnlyList<DoctorSummaryDto>>>> ListDoctors(CancellationToken cancellationToken)
+    {
+        var actor = ActorContext.FromHttp(HttpContext);
+        if (!actor.IsRole("Nurse", "Doctor"))
+            throw new ClinicalRecordException(403, "Only nurses and doctors may list facility doctors.");
+        if (string.IsNullOrWhiteSpace(actor.FacilityId))
+            throw new ClinicalRecordException(400, "Facility ID is required.");
+
+        var doctors = (await staffUserStore.ListAsync(cancellationToken))
+            .Where(user => user.IsActive
+                && ActorContext.NormalizeRole(user.Role) == "Doctor"
+                && user.FacilityId.ToString().Equals(actor.FacilityId.Trim(), StringComparison.OrdinalIgnoreCase))
+            .OrderBy(user => user.FullName, StringComparer.OrdinalIgnoreCase)
+            .Select(user => new DoctorSummaryDto
+            {
+                DoctorId = user.Id.ToString(),
+                FullName = user.FullName,
+                FacilityId = user.FacilityId.ToString()
+            }).ToList();
+        return Ok(ApiResponse<IReadOnlyList<DoctorSummaryDto>>.Ok(doctors));
+    }
 
     /// <summary>Minimal patient registration so intake can be exercised before Dev 1 merges.</summary>
     [HttpPost("patients")]

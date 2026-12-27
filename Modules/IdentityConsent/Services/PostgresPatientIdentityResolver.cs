@@ -12,6 +12,7 @@ namespace FaydHealth.Api.Modules.IdentityConsent.Services;
 /// </summary>
 public sealed class PostgresPatientIdentityResolver(
     IdentityDbContext db,
+    IPatientStore patientStore,
     TimeProvider timeProvider) : IPatientIdentityResolver
 {
     public async Task<Guid> ResolvePatientIdAsync(FaydaIdentity identity, CancellationToken cancellationToken = default)
@@ -24,10 +25,11 @@ public sealed class PostgresPatientIdentityResolver(
             return existing.PatientId;
         }
 
+        var seeded = await patientStore.FindByFaydaIdAsync(identity.Subject, cancellationToken);
         var created = new PatientIdentity
         {
             Subject = identity.Subject,
-            PatientId = Guid.NewGuid(),
+            PatientId = seeded?.Id ?? Guid.NewGuid(),
             CreatedAt = timeProvider.GetUtcNow()
         };
         db.PatientIdentities.Add(created);

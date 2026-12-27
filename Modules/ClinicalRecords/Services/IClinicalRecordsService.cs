@@ -30,6 +30,7 @@ public interface IClinicalRecordsService
     // and enforces role + facility scope + consent (FR-401..FR-420).
     Task<PatientDto> RegisterPatient(RegisterPatientRequest request, ActorContext actor, string ip, CancellationToken cancellationToken = default);
     Task<PatientDto> GetPatient(Guid patientId, ActorContext actor, string ip, CancellationToken cancellationToken = default);
+    Task<PatientDto> FindPatientByFaydaId(string? faydaId, ActorContext actor, string ip, CancellationToken cancellationToken = default);
 
     Task<VisitDto> OpenVisit(OpenVisitRequest request, ActorContext actor, string ip, CancellationToken cancellationToken = default);
     Task<FacilityHistoryDto> GetFacilityHistory(Guid patientId, string? facilityId, ActorContext actor, string ip, CancellationToken cancellationToken = default);

@@ -15,6 +15,18 @@ public sealed class RegisterPatientRequest
     public string Region { get; set; } = string.Empty;
 }
 
+public sealed class LookupPatientRequest
+{
+    public string FaydaId { get; set; } = string.Empty;
+}
+
+public sealed class DoctorSummaryDto
+{
+    public string DoctorId { get; init; } = string.Empty;
+    public string FullName { get; init; } = string.Empty;
+    public string FacilityId { get; init; } = string.Empty;
+}
+
 public sealed class PatientDto
 {
     public Guid PatientId { get; init; }
