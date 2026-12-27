@@ -56,7 +56,8 @@ is stored as plain Guid columns or reached through module read seams such as
 
 Key schemas:
 
-- `identity` — staff users, patients, consent requests/grants, OTP, patient identities
+- `identity` — staff users, hashed single-use staff refresh tokens, patients, consent
+  requests/grants, OTP, patient identities
 - `core` — facilities, staff members, system policies
 - `pharmacy` / `prescriptions` — drug catalog and prescribing/dispensing workflow
 - `audit` — append-only audit events, alerts, exports

@@ -360,12 +360,6 @@ public sealed class ConsentRequestsControllerTests
         public IssuedToken CreateStaffToken(StaffUser user) =>
             new("test-staff-token", timeProvider.GetUtcNow().AddMinutes(15));
 
-        public IssuedToken CreateStaffRefreshToken(StaffUser user) =>
-            new("test-staff-refresh-token", timeProvider.GetUtcNow().AddDays(7));
-
-        public Guid? ValidateStaffRefreshToken(string refreshToken) =>
-            refreshToken == "test-staff-refresh-token" ? Guid.Parse("22222222-2222-2222-2222-222222222222") : null;
-
         public IssuedToken CreatePatientToken(Guid patientId, string fullName) =>
             new("test-patient-token", timeProvider.GetUtcNow().AddMinutes(15));
     }

@@ -386,6 +386,66 @@ namespace FydaHealth.Api.Modules.IdentityConsent.Migrations
                         });
                 });
 
+            modelBuilder.Entity("FaydHealth.Api.Modules.IdentityConsent.Models.StaffRefreshToken", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<Guid>("FamilyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("family_id");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoked_at");
+
+                    b.Property<Guid>("StaffUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("staff_user_id");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("token_hash");
+
+                    b.Property<DateTimeOffset?>("UsedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("used_at");
+
+                    b.HasKey("Id")
+                        .HasName("pk_staff_refresh_tokens");
+
+                    b.HasIndex("ExpiresAt")
+                        .HasDatabaseName("ix_staff_refresh_tokens_expires_at");
+
+                    b.HasIndex("FamilyId")
+                        .HasDatabaseName("ix_staff_refresh_tokens_family_id");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique()
+                        .HasDatabaseName("ux_staff_refresh_tokens_token_hash");
+
+                    b.HasIndex("StaffUserId", "CreatedAt")
+                        .HasDatabaseName("ix_staff_refresh_tokens_staff_user_id_created_at");
+
+                    b.ToTable("staff_refresh_tokens", "identity", t =>
+                        {
+                            t.HasCheckConstraint("ck_staff_refresh_tokens_expires_after_created", "expires_at > created_at");
+
+                            t.HasCheckConstraint("ck_staff_refresh_tokens_token_hash_not_blank", "btrim(token_hash) <> ''");
+                        });
+                });
+
             modelBuilder.Entity("FaydHealth.Api.Modules.IdentityConsent.Models.StaffUser", b =>
                 {
                     b.Property<Guid>("Id")

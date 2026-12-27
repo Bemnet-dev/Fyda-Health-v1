@@ -10,7 +10,7 @@ secrets or environment variables (`ConnectionStrings__FydaHealth`, `Jwt__Signing
 | 1 | `core` | Done | `facilities`, `staff_members`, `system_policies` |
 | 2 | `pharmacy` | Done | `drugs`, `drug_versions` |
 | 3 | `prescriptions` | Done | `prescriptions`, `prescription_items`, `dispensations`, `dispensation_items`, `medication_schedules`, `audit_outbox` |
-| 4 | `identity`, `audit` | Done | `staff_users`, `patients`, `consent_requests`, `consent_grants`, `otp_challenges`, `otp_send_windows`, `patient_identities`; `audit_events` |
+| 4 | `identity`, `audit` | Done | `staff_users`, `staff_refresh_tokens`, `patients`, `consent_requests`, `consent_grants`, `otp_challenges`, `otp_send_windows`, `patient_identities`; `audit_events` |
 | 5 | `clinical` | Done | `facility_histories`, `encounters`, `visit_vitals`, `clinical_entries`, `addenda`, `visit_attachments`, `clinical_audit_logs` |
 | 6 | `laboratory` | Done | `lab_orders`, `lab_results` |
 | 7 | `audit` (alerts/exports), `clinical` (notifications), `portal` | Done | `audit_alerts`, `audit_exports`, `clinical_notifications`, `notifications`, `patient_preferences`, `patient_devices` |
@@ -34,6 +34,12 @@ secrets or environment variables (`ConnectionStrings__FydaHealth`, `Jwt__Signing
   access log reads persisted identity events through `IAuditLogReader`.
 - `ActorContext` treats the host's `Admin` role as `SuperAdmin` so clinical-record
   super-admin checks match JWT roles.
+- Staff refresh tokens are opaque 256-bit random values stored only as SHA-256 hashes in
+  `identity.staff_refresh_tokens` (`AddStaffRefreshTokens` migration); raw tokens are never
+  persisted or logged. Each token is single-use: refresh locks the row with
+  `SELECT ... FOR UPDATE`, marks it used and issues a replacement in the same family.
+  Replaying a used token revokes the whole family, expired/revoked/unknown tokens are
+  rejected, and password reset revokes all refresh tokens for the staff account.
 
 ## Phase 5 conventions
 
@@ -139,8 +145,8 @@ secrets or environment variables (`ConnectionStrings__FydaHealth`, `Jwt__Signing
   enforce the same 10 MiB limit. The clinical attachment's persisted `size_bytes` must equal
   PostgreSQL `octet_length(content)`.
 
-Dev seed is idempotent: six staff users (phone numbers `0911000001`-`0911000006`) and two
+Dev seed is idempotent: seven staff users (phone numbers `0911000001`-`0911000007`) and two
 patients are inserted only when missing. Integration test runs should remove runtime rows
-from `identity` (`consent_*`, `otp_*`, `patient_identities`), `audit`, `clinical.*`,
-`laboratory.*`, `portal.*`, and any synthetic `prescriptions.*` test data, and leave the
-seed.
+from `identity` (`consent_*`, `otp_*`, `patient_identities`, `staff_refresh_tokens`),
+`audit`, `clinical.*`, `laboratory.*`, `portal.*`, and any synthetic `prescriptions.*`
+test data, and leave the seed.

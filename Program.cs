@@ -183,6 +183,7 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 builder.Services.AddDbContext<IdentityDbContext>(options =>
     options.UseModuleDb(appDbConnectionString, IdentityDbContext.Schema));
 builder.Services.AddScoped<IStaffUserStore, PostgresStaffUserStore>();
+builder.Services.AddScoped<IStaffRefreshTokenService, PostgresStaffRefreshTokenService>();
 builder.Services.AddScoped<IPatientStore, PostgresPatientStore>();
 builder.Services.AddScoped<IConsentRequestStore, PostgresConsentRequestStore>();
 builder.Services.AddScoped<IConsentGrantStore, PostgresConsentGrantStore>();

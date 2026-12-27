@@ -14,7 +14,6 @@ public sealed class TokenService(
 {
     private const string TokenTypeClaim = "token_type";
     private const string AccessTokenType = "access";
-    private const string RefreshTokenType = "refresh";
     private readonly JwtOptions _options = options.Value;
 
     public IssuedToken CreateStaffToken(StaffUser user)
@@ -22,40 +21,6 @@ public sealed class TokenService(
         return CreateToken(
             StaffClaims(user).Append(new Claim(TokenTypeClaim, AccessTokenType)),
             TimeSpan.FromMinutes(_options.TokenLifetimeMinutes));
-    }
-
-    public IssuedToken CreateStaffRefreshToken(StaffUser user)
-    {
-        return CreateToken(
-            StaffClaims(user).Append(new Claim(TokenTypeClaim, RefreshTokenType)),
-            TimeSpan.FromDays(_options.RefreshTokenLifetimeDays));
-    }
-
-    public Guid? ValidateStaffRefreshToken(string refreshToken)
-    {
-        if (string.IsNullOrWhiteSpace(refreshToken))
-        {
-            return null;
-        }
-
-        var handler = new JwtSecurityTokenHandler();
-        try
-        {
-            var principal = handler.ValidateToken(refreshToken, ValidationParameters(), out _);
-            if (!string.Equals(principal.FindFirst(TokenTypeClaim)?.Value, RefreshTokenType, StringComparison.Ordinal))
-            {
-                return null;
-            }
-
-            var subject = principal.FindFirst(JwtRegisteredClaimNames.Sub)?.Value
-                ?? principal.FindFirst(ClaimTypes.NameIdentifier)?.Value
-                ?? principal.FindFirst("sub")?.Value;
-            return Guid.TryParse(subject, out var staffId) ? staffId : null;
-        }
-        catch (Exception ex) when (ex is SecurityTokenException or ArgumentException)
-        {
-            return null;
-        }
     }
 
     public IssuedToken CreatePatientToken(Guid patientId, string fullName)
@@ -99,17 +64,4 @@ public sealed class TokenService(
         var token = handler.CreateToken(descriptor);
         return new IssuedToken(handler.WriteToken(token), expiresAt);
     }
-
-    private TokenValidationParameters ValidationParameters() => new()
-    {
-        ValidateIssuer = true,
-        ValidIssuer = _options.Issuer,
-        ValidateAudience = true,
-        ValidAudience = _options.Audience,
-        ValidateIssuerSigningKey = true,
-        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_options.SigningKey)),
-        ValidateLifetime = true,
-        RequireExpirationTime = true,
-        ClockSkew = TimeSpan.FromMinutes(1)
-    };
 }

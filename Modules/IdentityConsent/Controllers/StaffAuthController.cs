@@ -14,6 +14,7 @@ public sealed class StaffAuthController(
     IPasswordHasher passwordHasher,
     IOtpService otpService,
     ITokenService tokenService,
+    IStaffRefreshTokenService refreshTokenService,
     IAuditLogger auditLogger,
     TimeProvider timeProvider) : ControllerBase
 {
@@ -89,7 +90,7 @@ public sealed class StaffAuthController(
         }
 
         var token = tokenService.CreateStaffToken(staff);
-        var refreshToken = tokenService.CreateStaffRefreshToken(staff);
+        var refreshToken = await refreshTokenService.IssueAsync(staff.Id, cancellationToken);
         await auditLogger.RecordAsync(AuditEvent.Create(
             timeProvider.GetUtcNow(),
             "staff.mfa",
@@ -107,7 +108,7 @@ public sealed class StaffAuthController(
             FacilityId = staff.FacilityId,
             FullName = staff.FullName,
             PhoneNumber = staff.PhoneNumber,
-            RefreshToken = refreshToken.AccessToken,
+            RefreshToken = refreshToken.Token,
             RefreshTokenExpiresAt = refreshToken.ExpiresAt
         });
     }
@@ -118,26 +119,44 @@ public sealed class StaffAuthController(
         [FromBody] StaffRefreshDTO dto,
         CancellationToken cancellationToken)
     {
-        var staffId = tokenService.ValidateStaffRefreshToken(dto.RefreshToken);
-        if (staffId is null)
+        var rotation = await refreshTokenService.RotateAsync(dto.RefreshToken, cancellationToken);
+        if (rotation.Status != StaffRefreshRotationStatus.Success ||
+            rotation.StaffId is null ||
+            rotation.RefreshToken is null)
         {
+            var detail = rotation.Status switch
+            {
+                StaffRefreshRotationStatus.Expired => "Refresh token expired.",
+                StaffRefreshRotationStatus.Reused => "Refresh token reuse detected; session family revoked.",
+                _ => "Invalid refresh token."
+            };
             await auditLogger.RecordAsync(AuditEvent.Create(
                 timeProvider.GetUtcNow(),
                 "staff.refresh",
                 "denied",
-                details: "Invalid refresh token."), cancellationToken);
+                actorId: rotation.StaffId,
+                details: detail), cancellationToken);
 
             return Unauthorized();
         }
 
-        var staff = await staffUserStore.GetAsync(staffId.Value, cancellationToken);
+        var staff = await staffUserStore.GetAsync(rotation.StaffId.Value, cancellationToken);
         if (staff is null || !staff.IsActive)
         {
+            await refreshTokenService.RevokeAllForStaffAsync(rotation.StaffId.Value, cancellationToken);
+            await auditLogger.RecordAsync(AuditEvent.Create(
+                timeProvider.GetUtcNow(),
+                "staff.refresh",
+                "denied",
+                actorId: rotation.StaffId,
+                actorRole: staff?.Role,
+                facilityId: staff?.FacilityId,
+                details: "Staff account inactive."), cancellationToken);
+
             return Unauthorized();
         }
 
         var token = tokenService.CreateStaffToken(staff);
-        var refreshToken = tokenService.CreateStaffRefreshToken(staff);
         await auditLogger.RecordAsync(AuditEvent.Create(
             timeProvider.GetUtcNow(),
             "staff.refresh",
@@ -155,8 +174,8 @@ public sealed class StaffAuthController(
             FacilityId = staff.FacilityId,
             FullName = staff.FullName,
             PhoneNumber = staff.PhoneNumber,
-            RefreshToken = refreshToken.AccessToken,
-            RefreshTokenExpiresAt = refreshToken.ExpiresAt
+            RefreshToken = rotation.RefreshToken.Token,
+            RefreshTokenExpiresAt = rotation.RefreshToken.ExpiresAt
         });
     }
 
@@ -214,6 +233,7 @@ public sealed class StaffAuthController(
 
         staff.PasswordHash = passwordHasher.Hash(dto.NewPassword);
         await staffUserStore.UpdateAsync(staff, cancellationToken);
+        await refreshTokenService.RevokeAllForStaffAsync(staff.Id, cancellationToken);
         await auditLogger.RecordAsync(AuditEvent.Create(
             timeProvider.GetUtcNow(),
             "staff.password-reset",

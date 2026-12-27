@@ -20,6 +20,7 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options) : Db
     public DbSet<OtpChallenge> OtpChallenges => Set<OtpChallenge>();
     public DbSet<OtpSendWindow> OtpSendWindows => Set<OtpSendWindow>();
     public DbSet<PatientIdentity> PatientIdentities => Set<PatientIdentity>();
+    public DbSet<StaffRefreshToken> StaffRefreshTokens => Set<StaffRefreshToken>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -132,6 +133,26 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options) : Db
             entity.Property(i => i.Subject).ValueGeneratedNever();
             entity.HasIndex(i => i.PatientId)
                 .HasDatabaseName("ix_patient_identities_patient_id");
+        });
+
+        model.Entity<StaffRefreshToken>(entity =>
+        {
+            entity.ToTable("staff_refresh_tokens", table =>
+            {
+                table.HasCheckConstraint("ck_staff_refresh_tokens_token_hash_not_blank", "btrim(token_hash) <> ''");
+                table.HasCheckConstraint("ck_staff_refresh_tokens_expires_after_created", "expires_at > created_at");
+            });
+            entity.HasKey(t => t.Id).HasName("pk_staff_refresh_tokens");
+            entity.Property(t => t.TokenHash).IsRequired();
+            entity.HasIndex(t => t.TokenHash)
+                .IsUnique()
+                .HasDatabaseName("ux_staff_refresh_tokens_token_hash");
+            entity.HasIndex(t => new { t.StaffUserId, t.CreatedAt })
+                .HasDatabaseName("ix_staff_refresh_tokens_staff_user_id_created_at");
+            entity.HasIndex(t => t.FamilyId)
+                .HasDatabaseName("ix_staff_refresh_tokens_family_id");
+            entity.HasIndex(t => t.ExpiresAt)
+                .HasDatabaseName("ix_staff_refresh_tokens_expires_at");
         });
     }
 }
