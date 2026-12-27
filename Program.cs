@@ -220,25 +220,22 @@ builder.Services.AddDbContext<PharmServices.PharmacyDbContext>(options =>
 builder.Services.AddScoped<PharmServices.IDrugCatalogService, PharmServices.DrugCatalogService>();
 builder.Services.AddScoped<PharmServices.ICurrentUser, PharmServices.HttpCurrentUser>();
 builder.Services.AddSingleton<PharmServices.IHubPusher, PharmServices.LoggingHubPusher>();
-builder.Services.AddHttpClient();
-builder.Services.AddScoped<PharmServices.IAuditApiClient, PharmServices.AuditApiClient>();
+builder.Services.AddScoped<PharmServices.IAuditApiClient, PharmServices.InProcessAuditApiClient>();
 
-// Prescription module (Dev 4)
+// Prescription module (Dev 4), wired to the single-host in-process peer adapters.
 builder.Services.Configure<RxServices.PrescriptionOptions>(
     builder.Configuration.GetSection(RxServices.PrescriptionOptions.Section));
 builder.Services.Configure<RxServices.PrescriptionServiceClientsOptions>(
     builder.Configuration.GetSection(RxServices.PrescriptionServiceClientsOptions.Section));
-builder.Services.Configure<RxServices.PeerStubsOptions>(
-    builder.Configuration.GetSection(RxServices.PeerStubsOptions.Section));
 builder.Services.AddDbContext<RxServices.PrescriptionDbContext>(options =>
     options.UseModuleDb(appDbConnectionString, RxServices.PrescriptionDbContext.Schema));
 builder.Services.AddScoped<RxServices.ICurrentUser, RxServices.HttpCurrentUser>();
 builder.Services.AddScoped<RxServices.IFacilityResolver, RxServices.StaffFacilityResolver>();
 builder.Services.AddSingleton<RxServices.IHubPusher, RxServices.LoggingHubPusher>();
-builder.Services.AddScoped<RxServices.IConsentApiClient, RxServices.StubConsentApi>();
-builder.Services.AddScoped<RxServices.IVisitApiClient, RxServices.StubVisitApi>();
-builder.Services.AddScoped<RxServices.IAuditApiClient, RxServices.StubAuditApi>();
-builder.Services.AddScoped<RxServices.INotificationApiClient, RxServices.StubNotificationApi>();
+builder.Services.AddScoped<RxServices.IConsentApiClient, RxServices.InProcessConsentApiClient>();
+builder.Services.AddScoped<RxServices.IVisitApiClient, RxServices.InProcessVisitApiClient>();
+builder.Services.AddScoped<RxServices.IAuditApiClient, RxServices.InProcessAuditApiClient>();
+builder.Services.AddScoped<RxServices.INotificationApiClient, RxServices.InProcessNotificationApiClient>();
 builder.Services.AddScoped<RxServices.IDrugApiClient, RxServices.InProcessDrugApiClient>();
 builder.Services.AddScoped<RxServices.IDrugInteractionChecker, RxServices.DrugInteractionChecker>();
 builder.Services.AddScoped<RxServices.IPrescriptionService, RxServices.PrescriptionService>();
@@ -278,9 +275,6 @@ if (app.Environment.IsDevelopment())
     await PharmServices.PharmacySeeder.SeedAsync(
         scope.ServiceProvider.GetRequiredService<PharmServices.PharmacyDbContext>(),
         Guid.Parse("00000000-0000-0000-0000-000000000001"));
-    await RxServices.PrescriptionSeeder.SeedAsync(
-        scope.ServiceProvider.GetRequiredService<RxServices.PrescriptionDbContext>(),
-        stubDrugsEnabled: false);
 }
 
 app.UseHttpsRedirection();

@@ -4,6 +4,7 @@ using FaydHealth.Api.Modules.IdentityConsent.Models;
 using FaydHealth.Api.Modules.IdentityConsent.Services;
 using FaydHealth.Api.Shared.Auditing;
 using FaydHealth.Api.Shared.Authorization;
+using FaydHealth.Api.Shared.Authorization.Consent;
 using FaydHealth.Api.Shared.Notifications;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -16,12 +17,86 @@ namespace FaydHealth.Api.Modules.IdentityConsent.Controllers;
 public sealed class ConsentsController(
     IConsentGrantStore grantStore,
     IPatientStore patientStore,
+    IStaffUserStore staffUserStore,
+    IConsentChecker consentChecker,
     IAuditLogger auditLogger,
     INotificationSender notificationSender,
     IOptions<ConsentOptions> consentOptions,
     TimeProvider timeProvider) : ControllerBase
 {
     private readonly ConsentOptions _options = consentOptions.Value;
+
+    /// <summary>
+    /// Internal module-to-module consent check (the Prescription module's HTTP client
+    /// contract). The caller's token must belong to the staff member being checked; the
+    /// decision is derived from canonical active grants and is never cached.
+    /// </summary>
+    [HttpGet("check")]
+    [Authorize(Policy = AuthorizationPolicies.Staff)]
+    public async Task<ActionResult<ConsentCheckResponseDTO>> Check(
+        [FromQuery] Guid patientId,
+        [FromQuery] Guid staffId,
+        [FromQuery] string purpose,
+        CancellationToken cancellationToken)
+    {
+        var callerId = User.GetUserId();
+        if (callerId is null || callerId.Value != staffId)
+        {
+            return Forbid();
+        }
+
+        if (patientId == Guid.Empty || staffId == Guid.Empty || string.IsNullOrWhiteSpace(purpose))
+        {
+            return Ok(new ConsentCheckResponseDTO { Permitted = false });
+        }
+
+        var staff = await staffUserStore.GetAsync(staffId, cancellationToken);
+        if (staff is null || !staff.IsActive)
+        {
+            return Ok(new ConsentCheckResponseDTO { Permitted = false });
+        }
+
+        var scope = ResolveScope(purpose);
+        var permitted = scope is not null &&
+            await consentChecker.HasActiveConsentForScopeAsync(
+                patientId,
+                staff.FacilityId,
+                scope.Value,
+                cancellationToken);
+
+        return Ok(new ConsentCheckResponseDTO { Permitted = permitted });
+    }
+
+    private static ConsentScope? ResolveScope(string purpose)
+    {
+        var normalized = purpose.Trim();
+        if (StartsWith(normalized, "prescriptions.") ||
+            StartsWith(normalized, "medications.") ||
+            StartsWith(normalized, "pharmacy.") ||
+            StartsWith(normalized, "dispense.") ||
+            StartsWith(normalized, "schedules."))
+        {
+            return ConsentScope.Prescriptions;
+        }
+
+        if (StartsWith(normalized, "clinical.") ||
+            StartsWith(normalized, "encounters.") ||
+            StartsWith(normalized, "visits."))
+        {
+            return ConsentScope.Encounter;
+        }
+
+        if (StartsWith(normalized, "history.") ||
+            StartsWith(normalized, "patients.history."))
+        {
+            return ConsentScope.FullHistory;
+        }
+
+        return null;
+    }
+
+    private static bool StartsWith(string value, string prefix) =>
+        value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
 
     [HttpGet]
     [Authorize(Policy = AuthorizationPolicies.Patient)]

@@ -1,16 +1,15 @@
-using System.Text;
-using System.Text.Json;
+using FydaHealth.Api.Modules.Audit.DTOs;
+using FydaHealth.Api.Modules.Audit.Services;
 using FaydaHealth.Prescriptions.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
 namespace FaydaHealth.Prescriptions.Services;
 
 /// <summary>
-/// FR-606 durability: drains THIS module's audit outbox into Dev 5's audit API until the
+/// FR-606 durability: drains THIS module's audit outbox into the audit module until the
 /// events are accepted. Runs every 60 seconds, oldest-first, 50 events per pass. Failed
 /// entries stay in the outbox with an incremented attempt counter and the last error
 /// recorded — nothing is ever dropped, and an operator can see exactly what is pending.
@@ -48,8 +47,7 @@ public class AuditOutboxFlusher(IServiceScopeFactory scopes, ILogger<AuditOutbox
     {
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PrescriptionDbContext>();
-        var options = scope.ServiceProvider.GetRequiredService<IOptions<PrescriptionServiceClientsOptions>>().Value;
-        var factory = scope.ServiceProvider.GetRequiredService<IHttpClientFactory>();
+        var auditService = scope.ServiceProvider.GetRequiredService<IAuditService>();
 
         var pending = await db.AuditOutbox
             .OrderBy(e => e.OccurredAtUtc)
@@ -58,46 +56,28 @@ public class AuditOutboxFlusher(IServiceScopeFactory scopes, ILogger<AuditOutbox
 
         if (pending.Count == 0) return;
 
-        using var client = factory.CreateClient("prescription-outbox");
-        client.BaseAddress = new Uri(options.AuditBaseUrl.TrimEnd('/') + "/");
-        client.Timeout = TimeSpan.FromSeconds(Math.Max(1, options.TimeoutSeconds));
-
-        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-
         var delivered = 0;
 
         foreach (var entry in pending)
         {
             ct.ThrowIfCancellationRequested();
 
-            var payload = JsonSerializer.Serialize(new
-            {
-                entry.ActorId,
-                entry.ActorRole,
-                entry.Action,
-                entry.PatientUserId,
-                entry.Detail,
-                entry.IpAddress,
-                entry.Source,
-                entry.OccurredAtUtc
-            }, json);
-
             try
             {
-                using var content = new StringContent(payload, Encoding.UTF8, "application/json");
-                using var response = await client.PostAsync("api/v1/audit/events", content, ct);
+                await auditService.IngestAsync(new IngestAuditEventRequest
+                {
+                    ActorId = entry.ActorId,
+                    ActorRole = entry.ActorRole,
+                    Action = entry.Action,
+                    PatientUserId = entry.PatientUserId,
+                    Detail = entry.Detail,
+                    IpAddress = entry.IpAddress,
+                    Source = entry.Source,
+                    OccurredAtUtc = entry.OccurredAtUtc
+                }, ct);
 
-                if (response.IsSuccessStatusCode)
-                {
-                    db.AuditOutbox.Remove(entry);
-                    delivered++;
-                }
-                else
-                {
-                    entry.AttemptCount++;
-                    entry.LastAttemptAtUtc = DateTime.UtcNow;
-                    entry.LastError = $"HTTP {(int)response.StatusCode}";
-                }
+                db.AuditOutbox.Remove(entry);
+                delivered++;
             }
             catch (Exception ex)
             {

@@ -16,6 +16,14 @@ public interface IConsentChecker
     Task<bool> HasAnyConsentRecordForFacilityAsync(Guid patientId, Guid facilityId, CancellationToken cancellationToken = default)
         => Task.FromResult(false);
 
+    /// <summary>True when the patient has an active grant for this facility covering <paramref name="scope"/>.</summary>
+    Task<bool> HasActiveConsentForScopeAsync(
+        Guid patientId,
+        Guid facilityId,
+        ConsentScope scope,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
+
     /// <summary>True when at least one currently active grant exists for this patient/facility.</summary>
     Task<bool> HasActiveConsentForFacilityAsync(Guid patientId, Guid facilityId, CancellationToken cancellationToken = default)
         => HasActiveConsentAsync(patientId, facilityId, string.Empty, cancellationToken);

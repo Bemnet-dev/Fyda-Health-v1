@@ -56,6 +56,18 @@ public sealed class ConsentGrantChecker(
         return grants.Any(grant => grant.FacilityId == facilityId && IsActive(grant, now));
     }
 
+    public async Task<bool> HasActiveConsentForScopeAsync(
+        Guid patientId,
+        Guid facilityId,
+        ConsentScope scope,
+        CancellationToken cancellationToken = default)
+    {
+        if (patientId == Guid.Empty || facilityId == Guid.Empty) return false;
+        var now = timeProvider.GetUtcNow();
+        var grants = await grantStore.ListActiveForPatientAsync(patientId, now, cancellationToken);
+        return grants.Any(grant => grant.FacilityId == facilityId && grant.Scope == scope && IsActive(grant, now));
+    }
+
     public async Task<IReadOnlyList<Guid>> ListActiveFacilityIdsAsync(
         Guid patientId,
         CancellationToken cancellationToken = default)

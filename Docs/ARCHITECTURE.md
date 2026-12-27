@@ -43,7 +43,9 @@ persisted audit and clinical-chain queries, and persists export metadata.
 `NotificationService` stores patient notifications; `PatientPortalService` manages portal
 profile/contact reads, preferences, devices, timeline, prescriptions and access logs.
 Identity/consent, staff/facility admin, pharmacy and prescriptions have their own services
-and DbContexts.
+and DbContexts. In the single-host deployment, Prescription peer services (consent,
+visits/allergies, audit, notifications) and Pharmacy catalog audit are wired through
+production in-process adapters; optional HTTP clients remain for split deployment.
 
 ### Shared Storage
 

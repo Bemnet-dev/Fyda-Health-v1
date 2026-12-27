@@ -12,8 +12,8 @@ namespace FaydaHealth.Prescriptions.Services;
 /// Dev 4 — prescribing, safety checks, cancellation, pharmacist work list and the
 /// medication-history views.
 ///
-/// CROSS-MODULE COMMUNICATION IS API-ONLY (this module shares no code and no tables with
-/// anyone, including the Pharmacy module):
+/// CROSS-MODULE COMMUNICATION GOES THROUGH PEER CLIENT CONTRACTS
+/// (in-process adapters in the single-host deployment; optional HTTP clients for split deployment):
 ///   consent   → IConsentApiClient    (Dev 1)            — checked on every Consent=Yes route, never cached (FR-905)
 ///   visits    → IVisitApiClient      (Dev 3)            — GET /api/v1/visits/{id} (FR-502 link)
 ///   allergies → IVisitApiClient      (Dev 3)            — FR-410 advisory warnings

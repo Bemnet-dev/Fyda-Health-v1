@@ -99,10 +99,21 @@ secrets or environment variables (`ConnectionStrings__FydaHealth`, `Jwt__Signing
 
 ## Phase 8 conventions
 
-- Production contains no in-memory persistence or test doubles. The test-only fakes
-  (`InMemoryOtpService`, in-memory patient/consent stores and audit logger) moved to
-  `tests/FydaHealth.Api.Tests/Fakes`; `InMemoryStaffUserStore` was removed and the API
-  project no longer references `Microsoft.EntityFrameworkCore.InMemory`.
+- Production contains no in-memory persistence or test doubles (including the removed
+  Prescription demo peer stubs). The test-only fakes (`InMemoryOtpService`, in-memory
+  patient/consent/staff stores and audit logger) live in
+  `tests/FydaHealth.Api.Tests/Fakes`; the API project no longer references
+  `Microsoft.EntityFrameworkCore.InMemory`.
+- Single-host wiring uses production in-process peer adapters for Prescription consent,
+  visits/allergies, audit, and notifications, plus Pharmacy catalog audit. Consent checks
+  read canonical active grants for the staff member's facility and `Prescriptions` scope
+  on every request (never cached). Visit/allergy reads use the clinical database and
+  identity seams; audit writes go to `AuditService` with outbox fallback/flush;
+  notifications go to `NotificationService` and persist in `portal.notifications`.
+- `GET /api/v1/consents/check?patientId=&staffId=&purpose=` is the authenticated internal
+  consent-check contract used by the optional HTTP client. It returns `{ permitted }`
+  for the calling staff member and is fail-closed on unknown scope, inactive staff, or
+  missing/expired/revoked grants.
 - No JWT signing key is committed. `JwtOptions` and `ConsentOptions` are bound and
   DataAnnotations-validated at startup; provide `Jwt:SigningKey` (32+ bytes) through user
   secrets or the `Jwt__SigningKey` environment variable. `Authorization:FailClosed` defaults

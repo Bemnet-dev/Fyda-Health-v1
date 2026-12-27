@@ -218,10 +218,18 @@ Development settings override it to `false` for local fake-header development.
 ## Persistence
 
 All module state is persisted in the PostgreSQL `fydahealth` database, one schema per
-module; restarting the API preserves it. The legacy `InMemoryStore` and
-`InMemoryPortalStore` are removed, production contains no in-memory persistence or test
-doubles, and the API project no longer references EF Core InMemory. Test fakes live under
-`tests/FydaHealth.Api.Tests/Fakes`.
+module; restarting the API preserves it. The legacy `InMemoryStore`, `InMemoryPortalStore`,
+and Prescription demo peer stubs are removed, production contains no in-memory persistence
+or test doubles, and the API project no longer references EF Core InMemory. Test fakes live
+under `tests/FydaHealth.Api.Tests/Fakes`. Single-host wiring uses production in-process
+adapters for Prescription consent, visit/allergy, audit, notification, and drug seams, plus
+Pharmacy catalog audit.
+
+Internal consent check (staff Bearer token; caller must match `staffId`):
+
+`GET /api/v1/consents/check?patientId={guid}&staffId={guid}&purpose=prescriptions.create`
+→ `200 {"permitted":true|false}` based on active canonical grants for the staff member's
+facility and scope.
 
 - `identity`: staff users, patients, consent requests/grants, OTP challenges/send windows,
   and Fayda-to-patient identity mappings.

@@ -7,9 +7,9 @@ public class PharmacyOptions
 }
 
 /// <summary>
-/// Base addresses of the OTHER modules' APIs this module consumes. The Pharmacy module
-/// is a pure catalog: its only peer is Dev 5's audit ingest. (The Prescription module's
-/// client set is its own private copy and is larger.)
+/// Base addresses for the optional out-of-process HTTP peer client. The single-host
+/// deployment wires the in-process audit adapter instead (Program.cs) and does not depend
+/// on this URL; the HTTP client remains available for splitting the module out.
 /// </summary>
 public class PharmacyServiceClientsOptions
 {

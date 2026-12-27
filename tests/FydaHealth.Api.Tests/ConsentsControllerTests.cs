@@ -66,13 +66,16 @@ public sealed class ConsentsControllerTests
 
     private static ConsentsController CreateController(IConsentGrantStore grantStore, Guid patientId)
     {
+        var timeProvider = new FixedTimeProvider(Now);
         var controller = new ConsentsController(
             grantStore,
             new InMemoryPatientStore(),
+            new InMemoryStaffUserStore(),
+            new ConsentGrantChecker(grantStore, timeProvider),
             new InMemoryAuditLogger(NullLogger<InMemoryAuditLogger>.Instance),
             new LoggingNotificationSender(NullLogger<LoggingNotificationSender>.Instance),
             Options.Create(new ConsentOptions()),
-            new FixedTimeProvider(Now));
+            timeProvider);
         var httpContext = new DefaultHttpContext
         {
             User = new ClaimsPrincipal(new ClaimsIdentity(
