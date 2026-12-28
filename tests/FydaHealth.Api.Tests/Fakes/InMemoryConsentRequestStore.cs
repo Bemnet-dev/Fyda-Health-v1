@@ -11,6 +11,17 @@ public sealed class InMemoryConsentRequestStore : IConsentRequestStore
     private readonly object _sync = new();
     private readonly Dictionary<Guid, ConsentRequest> _requests = [];
 
+    public IReadOnlyCollection<ConsentRequest> Requests
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _requests.Values.ToArray();
+            }
+        }
+    }
+
     public Task<bool> CreateAsync(ConsentRequest request, CancellationToken cancellationToken = default)
     {
         lock (_sync)

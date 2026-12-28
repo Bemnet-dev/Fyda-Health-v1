@@ -15,6 +15,8 @@ public sealed class StaffRefreshToken
     public string TokenHash { get; set; } = string.Empty;
     public string RoleSnapshot { get; set; } = string.Empty;
     public Guid FacilityIdSnapshot { get; set; }
+    public string FacilityNameSnapshot { get; set; } = string.Empty;
+    public string FacilityTypeSnapshot { get; set; } = string.Empty;
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset? UsedAt { get; set; }

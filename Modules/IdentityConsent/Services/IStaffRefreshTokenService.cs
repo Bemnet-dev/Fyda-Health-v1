@@ -6,6 +6,8 @@ public interface IStaffRefreshTokenService
         Guid staffId,
         string roleSnapshot,
         Guid facilityIdSnapshot,
+        string facilityNameSnapshot,
+        string facilityTypeSnapshot,
         CancellationToken cancellationToken = default);
 
     Task<StaffRefreshRotationResult> RotateAsync(string refreshToken, CancellationToken cancellationToken = default);
@@ -39,4 +41,6 @@ public sealed record StaffRefreshRotationResult(
     IssuedRefreshToken? RefreshToken,
     string? RoleSnapshot = null,
     Guid? FacilityIdSnapshot = null,
-    bool IsGraceReplay = false);
+    bool IsGraceReplay = false,
+    string? FacilityNameSnapshot = null,
+    string? FacilityTypeSnapshot = null);

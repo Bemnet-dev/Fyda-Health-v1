@@ -589,7 +589,7 @@ public sealed class ClinicalRecordsService(
 
         return WriteAsync(async (db, ct) =>
         {
-            EnsureRole(actor, "Nurse", "Doctor", "SuperAdmin");
+            EnsureRole(actor, "Receptionist", "Nurse", "Doctor", "Admin");
             if (await patientStore.FindByFaydaIdAsync(request.FaydaId, ct) is not null)
                 throw new ClinicalRecordException(409, "A patient with this Fayda ID already exists.");
 
@@ -617,7 +617,7 @@ public sealed class ClinicalRecordsService(
     public Task<PatientDto> GetPatient(Guid patientId, ActorContext actor, string ip, CancellationToken cancellationToken = default)
         => WriteAsync(async (db, ct) =>
         {
-            EnsureRole(actor, "Nurse", "Doctor", "LabTechnician", "Pharmacist", "SuperAdmin");
+            EnsureRole(actor, "Receptionist", "Nurse", "Doctor", "LabTechnician", "Pharmacist", "Admin");
             var patient = await RequirePatientAsync(patientId, ct);
             await AppendAuditAsync(db, ActorId(actor, "system"), "PatientRead", patientId.ToString(), ip, "Success", Now(), ct);
             await db.SaveChangesAsync(ct);
@@ -629,7 +629,7 @@ public sealed class ClinicalRecordsService(
         ValidateText(faydaId, "Fayda ID");
         return WriteAsync(async (db, ct) =>
         {
-            EnsureRole(actor, "Nurse", "Doctor", "Pharmacist");
+            EnsureRole(actor, "Receptionist", "Nurse", "Doctor", "Pharmacist", "Admin");
             var patient = await patientStore.FindByFaydaIdAsync(faydaId!.Trim(), ct)
                 ?? throw new ClinicalRecordException(404, "Patient not found.");
             await AppendAuditAsync(db, ActorId(actor, "system"), "PatientRead", patient.Id.ToString(), ip, "Success", Now(), ct);
@@ -646,7 +646,7 @@ public sealed class ClinicalRecordsService(
         var effectiveActor = actor.WithConsent(request.ConsentGranted).WithOtp(request.OtpVerified);
         return WriteAsync(async (db, ct) =>
         {
-            EnsureRole(effectiveActor, "Nurse", "Doctor");
+            EnsureRole(effectiveActor, "Receptionist", "Nurse", "Doctor");
             var facilityId = FirstNonEmpty(request.FacilityId, effectiveActor.FacilityId)
                 ?? throw new ClinicalRecordException(400, "Facility ID is required.");
             EnsureFacilityScope(effectiveActor, facilityId);
@@ -1072,10 +1072,10 @@ public sealed class ClinicalRecordsService(
         (page, pageSize) = NormalizePage(page, pageSize);
         return WriteWithLabAsync(async (db, labDb, ct) =>
         {
-            EnsureRole(actor, "Nurse", "Doctor", "LabTechnician", "SuperAdmin");
+            EnsureRole(actor, "Nurse", "Doctor", "LabTechnician", "Admin");
             await RequirePatientAsync(patientId, ct);
-            var isSuperAdmin = actor.NormalizedRole == "SuperAdmin";
-            if (!isSuperAdmin)
+            var isAdmin = actor.NormalizedRole == "Admin";
+            if (!isAdmin)
             {
                 if (actor.Consent == ConsentState.Denied)
                     throw new ClinicalRecordException(403, "Patient consent has been refused for this access.");
@@ -1091,7 +1091,7 @@ public sealed class ClinicalRecordsService(
             }
 
             HashSet<string>? allowedFacilities = null;
-            if (!isSuperAdmin && actor.Consent != ConsentState.Granted
+            if (!isAdmin && actor.Consent != ConsentState.Granted
                 && await consentChecker.HasAnyConsentRecordAsync(patientId, ct))
             {
                 var activeFacilityIds = await consentChecker.ListActiveFacilityIdsAsync(patientId, ct);
@@ -1109,7 +1109,7 @@ public sealed class ClinicalRecordsService(
                 .ThenBy(item => item.RecordId)
                 .ToList();
             await AppendAuditAsync(db, ActorId(actor, "system"),
-                isSuperAdmin ? "SuperAdminHistoryRead" : "PatientHistoryRead",
+                isAdmin ? "AdminHistoryRead" : "PatientHistoryRead",
                 patientId.ToString(), ip, "Success", Now(), ct);
             await db.SaveChangesAsync(ct);
             return new PagedResult<PatientHistoryItemDto>
@@ -1514,7 +1514,7 @@ public sealed class ClinicalRecordsService(
         string action,
         CancellationToken cancellationToken)
     {
-        EnsureRole(actor, "SystemIntegration", "SuperAdmin");
+        EnsureRole(actor, "SystemIntegration", "Admin");
         var patient = await RequirePatientAsync(patientId, cancellationToken);
         if (actor.Consent == ConsentState.Denied)
             throw new ClinicalRecordException(403, "Patient consent has been refused for this access.");
@@ -1588,7 +1588,7 @@ public sealed class ClinicalRecordsService(
 
     private static void EnsureFacilityScope(ActorContext actor, string facilityId)
     {
-        if (actor.NormalizedRole == "SuperAdmin") return;
+        if (actor.NormalizedRole == "Admin") return;
         if (!string.IsNullOrWhiteSpace(actor.FacilityId) && !string.IsNullOrWhiteSpace(facilityId)
             && !actor.FacilityId.Equals(facilityId, StringComparison.OrdinalIgnoreCase))
             throw new ClinicalRecordException(403, "Staff may only access records for their own facility.");

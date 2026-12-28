@@ -201,6 +201,7 @@ builder.Services.AddSingleton<IAuditLogger>(sp => sp.GetRequiredService<AuditEve
 builder.Services.AddSingleton<IAuditLogReader>(sp => sp.GetRequiredService<AuditEventStore>());
 
 builder.Services.AddScoped<IFacilityService, FacilityService>();
+builder.Services.AddScoped<IFacilityDirectory, FacilityDirectory>();
 builder.Services.AddScoped<IStaffService, StaffService>();
 builder.Services.AddScoped<IAdminService, AdminService>();
 

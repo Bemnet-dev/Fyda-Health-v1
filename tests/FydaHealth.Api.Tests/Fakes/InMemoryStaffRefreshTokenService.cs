@@ -29,11 +29,20 @@ public sealed class InMemoryStaffRefreshTokenService(
         Guid staffId,
         string roleSnapshot,
         Guid facilityIdSnapshot,
+        string facilityNameSnapshot,
+        string facilityTypeSnapshot,
         CancellationToken cancellationToken = default)
     {
         lock (_sync)
         {
-            var issued = Create(staffId, Guid.NewGuid(), roleSnapshot, facilityIdSnapshot, timeProvider.GetUtcNow());
+            var issued = Create(
+                staffId,
+                Guid.NewGuid(),
+                roleSnapshot,
+                facilityIdSnapshot,
+                facilityNameSnapshot,
+                facilityTypeSnapshot,
+                timeProvider.GetUtcNow());
             _tokens[issued.Record.RawToken] = issued.Record;
             return Task.FromResult(new IssuedRefreshToken(
                 issued.Record.RawToken,
@@ -80,7 +89,9 @@ public sealed class InMemoryStaffRefreshTokenService(
                                 replacement.CreatedAt),
                             existing.RoleSnapshot,
                             existing.FacilityIdSnapshot,
-                            IsGraceReplay: true));
+                            IsGraceReplay: true,
+                            existing.FacilityNameSnapshot,
+                            existing.FacilityTypeSnapshot));
                     }
                 }
 
@@ -90,7 +101,9 @@ public sealed class InMemoryStaffRefreshTokenService(
                     existing.StaffUserId,
                     null,
                     existing.RoleSnapshot,
-                    existing.FacilityIdSnapshot));
+                    existing.FacilityIdSnapshot,
+                    FacilityNameSnapshot: existing.FacilityNameSnapshot,
+                    FacilityTypeSnapshot: existing.FacilityTypeSnapshot));
             }
 
             if (existing.RevokedAt is not null)
@@ -100,7 +113,9 @@ public sealed class InMemoryStaffRefreshTokenService(
                     existing.StaffUserId,
                     null,
                     existing.RoleSnapshot,
-                    existing.FacilityIdSnapshot));
+                    existing.FacilityIdSnapshot,
+                    FacilityNameSnapshot: existing.FacilityNameSnapshot,
+                    FacilityTypeSnapshot: existing.FacilityTypeSnapshot));
             }
 
             if (existing.ExpiresAt <= now)
@@ -111,7 +126,9 @@ public sealed class InMemoryStaffRefreshTokenService(
                     existing.StaffUserId,
                     null,
                     existing.RoleSnapshot,
-                    existing.FacilityIdSnapshot));
+                    existing.FacilityIdSnapshot,
+                    FacilityNameSnapshot: existing.FacilityNameSnapshot,
+                    FacilityTypeSnapshot: existing.FacilityTypeSnapshot));
             }
 
             existing.UsedAt = now;
@@ -120,6 +137,8 @@ public sealed class InMemoryStaffRefreshTokenService(
                 existing.FamilyId,
                 existing.RoleSnapshot,
                 existing.FacilityIdSnapshot,
+                existing.FacilityNameSnapshot,
+                existing.FacilityTypeSnapshot,
                 now);
             existing.ReplacedByTokenId = replacementToken.Record.Id;
             _tokens[replacementToken.Record.RawToken] = replacementToken.Record;
@@ -131,7 +150,9 @@ public sealed class InMemoryStaffRefreshTokenService(
                     replacementToken.Record.ExpiresAt,
                     replacementToken.Record.CreatedAt),
                 existing.RoleSnapshot,
-                existing.FacilityIdSnapshot));
+                existing.FacilityIdSnapshot,
+                FacilityNameSnapshot: existing.FacilityNameSnapshot,
+                FacilityTypeSnapshot: existing.FacilityTypeSnapshot));
         }
     }
 
@@ -181,6 +202,8 @@ public sealed class InMemoryStaffRefreshTokenService(
         Guid familyId,
         string roleSnapshot,
         Guid facilityIdSnapshot,
+        string facilityNameSnapshot,
+        string facilityTypeSnapshot,
         DateTimeOffset now)
     {
         var rawToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
@@ -191,6 +214,8 @@ public sealed class InMemoryStaffRefreshTokenService(
             rawToken,
             roleSnapshot,
             facilityIdSnapshot,
+            facilityNameSnapshot,
+            facilityTypeSnapshot,
             now,
             now.Add(_lifetime));
         return (record, true);
@@ -203,6 +228,8 @@ public sealed class InMemoryStaffRefreshTokenService(
         string rawToken,
         string roleSnapshot,
         Guid facilityIdSnapshot,
+        string facilityNameSnapshot,
+        string facilityTypeSnapshot,
         DateTimeOffset createdAt,
         DateTimeOffset expiresAt)
     {
@@ -212,6 +239,8 @@ public sealed class InMemoryStaffRefreshTokenService(
         public string RawToken { get; } = rawToken;
         public string RoleSnapshot { get; } = roleSnapshot;
         public Guid FacilityIdSnapshot { get; } = facilityIdSnapshot;
+        public string FacilityNameSnapshot { get; } = facilityNameSnapshot;
+        public string FacilityTypeSnapshot { get; } = facilityTypeSnapshot;
         public DateTimeOffset CreatedAt { get; } = createdAt;
         public DateTimeOffset ExpiresAt { get; } = expiresAt;
         public DateTimeOffset? UsedAt { get; set; }

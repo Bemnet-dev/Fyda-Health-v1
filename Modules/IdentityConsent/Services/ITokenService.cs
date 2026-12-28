@@ -4,8 +4,17 @@ namespace FaydHealth.Api.Modules.IdentityConsent.Services;
 
 public interface ITokenService
 {
-    IssuedToken CreateStaffToken(StaffUser user);
-    IssuedToken CreateStaffToken(StaffUser user, DateTimeOffset issuedAt);
+    IssuedToken CreateStaffToken(
+        StaffUser user,
+        string facilityName,
+        string facilityType);
+
+    IssuedToken CreateStaffToken(
+        StaffUser user,
+        DateTimeOffset issuedAt,
+        string facilityName,
+        string facilityType);
+
     IssuedToken CreatePatientToken(Guid patientId, string fullName);
 }
 

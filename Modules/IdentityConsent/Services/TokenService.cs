@@ -16,17 +16,24 @@ public sealed class TokenService(
     private const string AccessTokenType = "access";
     private readonly JwtOptions _options = options.Value;
 
-    public IssuedToken CreateStaffToken(StaffUser user) =>
-        CreateStaffToken(user, timeProvider.GetUtcNow());
+    public IssuedToken CreateStaffToken(
+        StaffUser user,
+        string facilityName,
+        string facilityType) =>
+        CreateStaffToken(user, timeProvider.GetUtcNow(), facilityName, facilityType);
 
     /// <summary>
     /// Creates a staff access token at an explicit issued-at instant so a refresh grace-window
     /// replay can reconstruct the exact same access/refresh pair that was already issued.
     /// </summary>
-    public IssuedToken CreateStaffToken(StaffUser user, DateTimeOffset issuedAt)
+    public IssuedToken CreateStaffToken(
+        StaffUser user,
+        DateTimeOffset issuedAt,
+        string facilityName,
+        string facilityType)
     {
         return CreateToken(
-            StaffClaims(user).Append(new Claim(TokenTypeClaim, AccessTokenType)),
+            StaffClaims(user, facilityName, facilityType).Append(new Claim(TokenTypeClaim, AccessTokenType)),
             issuedAt,
             TimeSpan.FromMinutes(_options.TokenLifetimeMinutes));
     }
@@ -42,12 +49,17 @@ public sealed class TokenService(
         ], timeProvider.GetUtcNow(), TimeSpan.FromMinutes(_options.TokenLifetimeMinutes));
     }
 
-    private static IEnumerable<Claim> StaffClaims(StaffUser user) =>
+    private static IEnumerable<Claim> StaffClaims(
+        StaffUser user,
+        string facilityName,
+        string facilityType) =>
     [
         new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
         new Claim(JwtRegisteredClaimNames.Name, user.FullName),
         new Claim("role", user.Role),
-        new Claim("facility_id", user.FacilityId.ToString())
+        new Claim("facility_id", user.FacilityId.ToString()),
+        new Claim("facility_name", facilityName),
+        new Claim("facility_type", facilityType)
     ];
 
     private IssuedToken CreateToken(IEnumerable<Claim> claims, DateTimeOffset now, TimeSpan lifetime)

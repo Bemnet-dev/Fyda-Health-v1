@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using FydaHealth.Api.Common;
+using FydaHealth.Api.Data;
 using FydaHealth.Api.Modules.ClinicalRecords.Models;
 using FydaHealth.Api.Modules.ClinicalRecords.Services;
 using FydaHealth.Api.Modules.Intake.Controllers;
@@ -24,15 +25,25 @@ public sealed class IntakeSupportTests
     public async Task Seeder_SeedsStaffAndPatientsIdempotently()
     {
         var db = CreateIdentityDb();
+        var appDb = CreateAppDb();
         var staffStore = new PostgresStaffUserStore(db);
         var identityPatients = new PostgresPatientStore(db);
-        var seeder = new DevelopmentDataSeeder(staffStore, identityPatients, new PasswordHasher());
+        var seeder = new DevelopmentDataSeeder(staffStore, identityPatients, new PasswordHasher(), appDb);
 
         await seeder.SeedAsync();
         await seeder.SeedAsync();
 
-        Assert.Equal(7, await db.StaffUsers.CountAsync());
+        Assert.Equal(9, await db.StaffUsers.CountAsync());
         Assert.Equal(2, await db.Patients.CountAsync());
+        Assert.Equal(2, await appDb.Facilities.CountAsync());
+        Assert.Contains(await appDb.Facilities.ToListAsync(), facility =>
+            facility.FacilityId == DevelopmentDataSeeder.FacilityId &&
+            facility.Name == "Fyda Health Central" &&
+            facility.Type == "Hospital");
+        Assert.Contains(await appDb.Facilities.ToListAsync(), facility =>
+            facility.FacilityId == DevelopmentDataSeeder.PharmacyFacilityId &&
+            facility.Name == "Fyda Health Pharmacy" &&
+            facility.Type == "Pharmacy");
 
         var almaz = await identityPatients.FindByFaydaIdAsync("3078213602903794");
         var dawit = await identityPatients.FindByFaydaIdAsync("6250724964867341");
@@ -45,6 +56,61 @@ public sealed class IntakeSupportTests
         Assert.Contains(staff, user => user.Role == "Doctor" && user.FacilityId == DevelopmentDataSeeder.FacilityId);
         Assert.Contains(staff, user => user.Role == "Nurse" && user.FacilityId == DevelopmentDataSeeder.FacilityId);
         Assert.Contains(staff, user => user.FullName == "Pharmacist Rahel Tadesse" && user.Role == "Pharmacist");
+        Assert.Contains(staff, user => user.Role == "Receptionist" && user.FacilityId == DevelopmentDataSeeder.FacilityId);
+        Assert.Contains(staff, user => user.Role == "FacilityAdmin" && user.FacilityId == DevelopmentDataSeeder.PharmacyFacilityId);
+    }
+
+    [Fact]
+    public async Task ReceptionistCanRegisterLookupAndStartIntakeButCannotDoClinicalActions()
+    {
+        var sut = await CreateSutAsync();
+        var receptionist = new ActorContext(
+            "reception-1",
+            "Receptionist",
+            FacilityA,
+            ConsentState.Granted,
+            null);
+
+        Assert.Contains("Receptionist", FaydHealth.Api.Shared.Authorization.AuthorizationRoles.Staff);
+
+        var lookup = await sut.Service.FindPatientByFaydaId(sut.Patient.FaydaId, receptionist, Ip);
+        Assert.Equal(sut.Patient.Id, lookup.PatientId);
+        Assert.Equal(sut.Patient.Id, (await sut.Service.GetPatient(sut.Patient.Id, receptionist, Ip)).PatientId);
+
+        var registered = await sut.Service.RegisterPatient(
+            new RegisterPatientRequest
+            {
+                FaydaId = "1234567890123456",
+                FullName = "New Patient",
+                DateOfBirth = new DateOnly(1995, 2, 3),
+                Sex = "Female",
+                Phone = "0911000100",
+                Region = "Addis Ababa"
+            },
+            receptionist,
+            Ip);
+        Assert.Equal("New Patient", registered.FullName);
+
+        var visit = await sut.Service.OpenVisit(
+            new OpenVisitRequest
+            {
+                PatientId = sut.Patient.Id,
+                FacilityId = FacilityA,
+                Reason = "New complaint",
+                ConsentGranted = true
+            },
+            receptionist,
+            Ip);
+        Assert.Equal(sut.Patient.Id, visit.PatientId);
+
+        Assert.Equal(403, (await Assert.ThrowsAsync<ClinicalRecordException>(() =>
+            sut.Service.RecordVitals(visit.VisitId, new RecordVitalsRequest { WeightKg = 70m }, receptionist, Ip))).StatusCode);
+        Assert.Equal(403, (await Assert.ThrowsAsync<ClinicalRecordException>(() =>
+            sut.Service.RouteVisit(visit.VisitId, new RouteVisitRequest { DoctorId = "doctor-1" }, receptionist, Ip))).StatusCode);
+        Assert.Equal(403, (await Assert.ThrowsAsync<ClinicalRecordException>(() =>
+            sut.Service.GetFacilityHistory(sut.Patient.Id, FacilityA, receptionist, Ip))).StatusCode);
+        Assert.Equal(403, (await Assert.ThrowsAsync<ClinicalRecordException>(() =>
+            sut.Service.GetPatientHistory(sut.Patient.Id, null, null, null, null, null, 1, 50, receptionist, Ip))).StatusCode);
     }
 
     [Fact]
@@ -119,7 +185,7 @@ public sealed class IntakeSupportTests
         var db = CreateIdentityDb();
         var staffStore = new PostgresStaffUserStore(db);
         var identityPatients = new PostgresPatientStore(db);
-        await new DevelopmentDataSeeder(staffStore, identityPatients, new PasswordHasher()).SeedAsync();
+        await new DevelopmentDataSeeder(staffStore, identityPatients, new PasswordHasher(), CreateAppDb()).SeedAsync();
 
         var facilityId = DevelopmentDataSeeder.FacilityId.ToString();
         var staff = await staffStore.ListAsync();
@@ -190,6 +256,11 @@ public sealed class IntakeSupportTests
     private static IdentityDbContext CreateIdentityDb() =>
         new(new DbContextOptionsBuilder<IdentityDbContext>()
             .UseInMemoryDatabase($"identity-tests-{Guid.NewGuid()}")
+            .Options);
+
+    private static AppDbContext CreateAppDb() =>
+        new(new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase($"app-tests-{Guid.NewGuid()}")
             .Options);
 
     private static ClinicalRecordsService CreateService(

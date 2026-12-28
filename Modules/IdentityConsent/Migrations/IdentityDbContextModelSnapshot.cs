@@ -405,6 +405,16 @@ namespace FydaHealth.Api.Modules.IdentityConsent.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("facility_id_snapshot");
 
+                    b.Property<string>("FacilityNameSnapshot")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("facility_name_snapshot");
+
+                    b.Property<string>("FacilityTypeSnapshot")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("facility_type_snapshot");
+
                     b.Property<Guid>("FamilyId")
                         .HasColumnType("uuid")
                         .HasColumnName("family_id");

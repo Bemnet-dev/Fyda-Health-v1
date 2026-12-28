@@ -1,5 +1,7 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using FydaHealth.Api.Modules.Facilities.Services;
+using FydaHealth.Api.Tests;
 using FaydHealth.Api.Configuration;
 using FaydHealth.Api.Modules.IdentityConsent.Controllers;
 using FaydHealth.Api.Modules.IdentityConsent.DTOs;
@@ -39,9 +41,38 @@ public sealed class ConsentRequestsControllerTests
         var prompt = Assert.IsType<ConsentApprovalPromptDTO>(Assert.IsType<OkObjectResult>(result.Result).Value);
 
         Assert.Equal("Almaz Bekele", prompt.PatientName);
+        Assert.Equal(FacilityId, prompt.FacilityId);
+        Assert.Equal("Fyda Health Central", prompt.FacilityName);
+        Assert.Equal("Hospital", prompt.FacilityType);
         Assert.Equal(ConsentScope.Prescriptions, prompt.Scope);
         Assert.Equal(Now.AddMinutes(5), prompt.ExpiresAt);
         Assert.Empty(setup.Grants.Grants);
+    }
+
+    [Fact]
+    public async Task CreateUsesDevelopmentFakeFaydaLoginPageAndRejectsDirectFaydaId()
+    {
+        var setup = CreateController();
+        var created = await setup.Controller.Create(
+            new CreateConsentRequestDTO { Scope = ConsentScope.Prescriptions, Purpose = "Prescription review" },
+            CancellationToken.None);
+        var response = Assert.IsType<CreateConsentRequestResponseDTO>(
+            Assert.IsType<OkObjectResult>(created.Result).Value);
+
+        Assert.Equal("/dev/fayda/login", response.FaydaLoginUrl!.AbsolutePath);
+        Assert.Equal("localhost", response.FaydaLoginUrl.Host);
+
+        var direct = await setup.Controller.Create(
+            new CreateConsentRequestDTO
+            {
+                Scope = ConsentScope.Prescriptions,
+                Purpose = "Prescription review",
+                FaydaId = PatientFaydaId
+            },
+            CancellationToken.None);
+
+        Assert.IsType<BadRequestObjectResult>(direct.Result);
+        Assert.Single(setup.Requests.Requests);
     }
 
     [Fact]
@@ -108,55 +139,6 @@ public sealed class ConsentRequestsControllerTests
     }
 
     [Fact]
-    public async Task OtpRequestVerifiesOnceAndCreatesLimitedGrant()
-    {
-        var setup = CreateController();
-        var create = await setup.Controller.Create(
-            new CreateConsentRequestDTO
-            {
-                Scope = ConsentScope.Prescriptions,
-                Purpose = "Prescription review",
-                FaydaId = PatientFaydaId
-            },
-            CancellationToken.None);
-        var created = Assert.IsType<CreateConsentRequestResponseDTO>(Assert.IsType<OkObjectResult>(create.Result).Value);
-        Assert.Null(created.FaydaLoginUrl);
-
-        var wrong = await setup.Controller.VerifyOtp(
-            created.RequestId,
-            new VerifyConsentOtpDTO { Code = "000000" },
-            CancellationToken.None);
-        Assert.IsType<BadRequestObjectResult>(wrong.Result);
-
-        // A failed attempt consumes the request, so a fresh request is required.
-        var createAgain = await setup.Controller.Create(
-            new CreateConsentRequestDTO
-            {
-                Scope = ConsentScope.Prescriptions,
-                Purpose = "Prescription review",
-                FaydaId = PatientFaydaId
-            },
-            CancellationToken.None);
-        var createdAgain = Assert.IsType<CreateConsentRequestResponseDTO>(Assert.IsType<OkObjectResult>(createAgain.Result).Value);
-
-        var verified = await setup.Controller.VerifyOtp(
-            createdAgain.RequestId,
-            new VerifyConsentOtpDTO { Code = "111111" },
-            CancellationToken.None);
-        var grant = Assert.IsType<ConsentGrantResponseDTO>(Assert.IsType<OkObjectResult>(verified.Result).Value);
-
-        Assert.Equal(Now.AddMinutes(15), grant.ExpiresAt);
-        Assert.False(grant.IsStanding);
-        Assert.Contains(setup.Grants.Grants, candidate => candidate.Id == grant.Id);
-
-        var replay = await setup.Controller.VerifyOtp(
-            createdAgain.RequestId,
-            new VerifyConsentOtpDTO { Code = "111111" },
-            CancellationToken.None);
-        Assert.IsType<BadRequestObjectResult>(replay.Result);
-    }
-
-    [Fact]
     public async Task RevocationStopsConsentCheckerImmediately()
     {
         var timeProvider = new MutableTimeProvider(Now);
@@ -184,29 +166,6 @@ public sealed class ConsentRequestsControllerTests
     }
 
     [Fact]
-    public async Task FailedConsentVerificationDoesNotCreateGrant()
-    {
-        var setup = CreateController();
-        var create = await setup.Controller.Create(
-            new CreateConsentRequestDTO
-            {
-                Scope = ConsentScope.Encounter,
-                Purpose = "Emergency triage",
-                FaydaId = PatientFaydaId
-            },
-            CancellationToken.None);
-        var created = Assert.IsType<CreateConsentRequestResponseDTO>(Assert.IsType<OkObjectResult>(create.Result).Value);
-
-        var wrong = await setup.Controller.VerifyOtp(
-            created.RequestId,
-            new VerifyConsentOtpDTO { Code = "999999" },
-            CancellationToken.None);
-
-        Assert.IsType<BadRequestObjectResult>(wrong.Result);
-        Assert.Empty(setup.Grants.Grants);
-    }
-
-    [Fact]
     public void StaffTokenCarriesRoleAndFacilityClaims()
     {
         var options = Options.Create(new JwtOptions
@@ -225,7 +184,7 @@ public sealed class ConsentRequestsControllerTests
             PasswordHash = "unused",
             Role = AuthorizationRoles.Doctor,
             FacilityId = FacilityId
-        });
+        }, "Test Facility", "Hospital");
 
         var handler = new JwtSecurityTokenHandler { MapInboundClaims = false };
         var principal = handler.ValidateToken(
@@ -247,6 +206,8 @@ public sealed class ConsentRequestsControllerTests
         Assert.Equal(staffId.ToString(), principal.FindFirstValue("sub"));
         Assert.Equal(AuthorizationRoles.Doctor, principal.FindFirstValue("role"));
         Assert.Equal(FacilityId.ToString(), principal.FindFirstValue("facility_id"));
+        Assert.Equal("Test Facility", principal.FindFirstValue("facility_name"));
+        Assert.Equal("Hospital", principal.FindFirstValue("facility_type"));
     }
 
     private static async Task<(Guid RequestId, string State, string Nonce)> CreateRequestAsync(ConsentRequestsController controller)
@@ -259,33 +220,23 @@ public sealed class ConsentRequestsControllerTests
         return (response.RequestId, query["state"].ToString(), query["nonce"].ToString());
     }
 
-    private static (ConsentRequestsController Controller, TestConsentGrantStore Grants) CreateController()
+    private static (ConsentRequestsController Controller, TestConsentGrantStore Grants, InMemoryConsentRequestStore Requests) CreateController()
     {
         var requestStore = new InMemoryConsentRequestStore();
         var grantStore = new TestConsentGrantStore();
-        var patientStore = new InMemoryPatientStore();
-        patientStore.AddAsync(new Patient
-        {
-            FaydaId = PatientFaydaId,
-            FullName = "Almaz Bekele",
-            DateOfBirth = new DateOnly(1992, 3, 11),
-            Sex = "Female",
-            Phone = "0911223344",
-            Region = "Addis Ababa"
-        }).GetAwaiter().GetResult();
-
         var timeProvider = new MutableTimeProvider(Now);
-        var otpService = new InMemoryOtpService(new NullNotificationSender(), timeProvider, () => "111111");
         var controller = new ConsentRequestsController(
             requestStore,
             grantStore,
             new FakeFaydaClient(Options.Create(new ConsentOptions())),
             new TestPatientIdentityResolver(),
-            otpService,
-            patientStore,
+            new InMemoryFacilityDirectory(new FacilitySummary(
+                FacilityId,
+                "Fyda Health Central",
+                "Hospital",
+                "Verified")),
             new TestTokenService(timeProvider),
             new InMemoryAuditLogger(NullLogger<InMemoryAuditLogger>.Instance),
-            new NullNotificationSender(),
             Options.Create(new ConsentOptions()),
             timeProvider);
         var httpContext = new DefaultHttpContext
@@ -298,7 +249,7 @@ public sealed class ConsentRequestsControllerTests
             ], "Test"))
         };
         controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
-        return (controller, grantStore);
+        return (controller, grantStore, requestStore);
     }
 
     private sealed class TestConsentGrantStore : IConsentGrantStore
@@ -357,11 +308,11 @@ public sealed class ConsentRequestsControllerTests
 
     private sealed class TestTokenService(TimeProvider timeProvider) : ITokenService
     {
-        public IssuedToken CreateStaffToken(StaffUser user, DateTimeOffset issuedAt) =>
-            new($"access-{user.Id}-{issuedAt:O}", issuedAt.AddMinutes(15));
+        public IssuedToken CreateStaffToken(StaffUser user, string facilityName, string facilityType) =>
+            CreateStaffToken(user, timeProvider.GetUtcNow(), facilityName, facilityType);
 
-        public IssuedToken CreateStaffToken(StaffUser user) =>
-            new("test-staff-token", timeProvider.GetUtcNow().AddMinutes(15));
+        public IssuedToken CreateStaffToken(StaffUser user, DateTimeOffset issuedAt, string facilityName, string facilityType) =>
+            new($"access-{user.Id}-{issuedAt:O}", issuedAt.AddMinutes(15));
 
         public IssuedToken CreatePatientToken(Guid patientId, string fullName) =>
             new("test-patient-token", timeProvider.GetUtcNow().AddMinutes(15));

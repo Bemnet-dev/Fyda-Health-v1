@@ -273,11 +273,11 @@ public sealed class Dev3ClinicalTests
         Assert.Equal(403, (await Assert.ThrowsAsync<ClinicalRecordException>(() => service.GetPatientHistory(
             patient.Id, null, null, Facility2, null, null, 1, 50, new ActorContext("doctor-1", "Doctor", Facility2, ConsentState.Unknown, null), Ip))).StatusCode);
 
-        // Super admin may read across facilities; the read is explicitly audited.
+        // The platform admin may read across facilities; the read is explicitly audited.
         var admin = await service.GetPatientHistory(patient.Id, null, null, null, null, null, 1, 50,
-            new ActorContext("admin-1", "SuperAdmin", "", ConsentState.Unknown, null), Ip);
+            new ActorContext("admin-1", "Admin", "", ConsentState.Unknown, null), Ip);
         Assert.Equal(2, admin.TotalCount);
-        Assert.Contains(await sut.Factory.AllAsync<AuditLog>(), a => a.Action == "SuperAdminHistoryRead" && a.Actor == "admin-1");
+        Assert.Contains(await sut.Factory.AllAsync<AuditLog>(), a => a.Action == "AdminHistoryRead" && a.Actor == "admin-1");
         Assert.True(await service.VerifyAuditChain());
     }
 

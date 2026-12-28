@@ -9,6 +9,7 @@ public static class AuthorizationPolicies
 public static class AuthorizationRoles
 {
     public const string Patient = "Patient";
+    public const string Receptionist = "Receptionist";
     public const string Doctor = "Doctor";
     public const string Nurse = "Nurse";
     public const string LabTechnician = "LabTechnician";
@@ -18,6 +19,7 @@ public static class AuthorizationRoles
 
     public static readonly string[] Staff =
     [
+        Receptionist,
         Doctor,
         Nurse,
         LabTechnician,

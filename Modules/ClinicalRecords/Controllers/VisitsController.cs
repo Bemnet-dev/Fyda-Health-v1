@@ -53,7 +53,7 @@ public sealed class VisitsController(IClinicalRecordsService service) : Controll
 
     /// <summary>FR-406/FR-407/FR-420: history across facilities for one patient (by internal
     /// patientId, never a FAN in the URL), filterable by date, facility, type and author.
-    /// Super admin reads are audited as SuperAdminHistoryRead.</summary>
+    /// Admin reads are audited as AdminHistoryRead.</summary>
     [HttpGet("patients/{patientId:guid}/history")]
     public async Task<ActionResult<ApiResponse<PagedResult<PatientHistoryItemDto>>>> GetPatientHistory(
         Guid patientId,

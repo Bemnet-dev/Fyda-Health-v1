@@ -8,13 +8,13 @@ public sealed class FakeFaydaClient(IOptions<ConsentOptions> options) : IFaydaCl
     private const string DevVerificationCode = "123456";
     private const string SeededPatientFaydaId = "3078213602903794";
     private const string SeededPatientName = "Almaz Bekele";
-    private readonly string _callbackUrl = options.Value.DevFaydaCallbackUrl;
+    private readonly string _loginUrl = options.Value.DevFaydaLoginUrl;
 
     public Uri BuildLoginUrl(string state, string nonce)
     {
-        var separator = _callbackUrl.Contains('?') ? '&' : '?';
+        var separator = _loginUrl.Contains('?') ? '&' : '?';
         return new Uri(
-            $"{_callbackUrl}{separator}state={Uri.EscapeDataString(state)}&nonce={Uri.EscapeDataString(nonce)}");
+            $"{_loginUrl}{separator}state={Uri.EscapeDataString(state)}&nonce={Uri.EscapeDataString(nonce)}");
     }
 
     public Task<FaydaIdentity> CompleteLoginAsync(string code, string nonce)

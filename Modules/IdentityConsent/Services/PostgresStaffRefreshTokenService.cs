@@ -28,10 +28,19 @@ public sealed class PostgresStaffRefreshTokenService(
         Guid staffId,
         string roleSnapshot,
         Guid facilityIdSnapshot,
+        string facilityNameSnapshot,
+        string facilityTypeSnapshot,
         CancellationToken cancellationToken = default)
     {
         var now = timeProvider.GetUtcNow();
-        var issued = CreateToken(staffId, Guid.NewGuid(), roleSnapshot, facilityIdSnapshot, now);
+        var issued = CreateToken(
+            staffId,
+            Guid.NewGuid(),
+            roleSnapshot,
+            facilityIdSnapshot,
+            facilityNameSnapshot,
+            facilityTypeSnapshot,
+            now);
         db.StaffRefreshTokens.Add(issued.Entity);
         await db.SaveChangesAsync(cancellationToken);
         return new IssuedRefreshToken(issued.RawToken, issued.Entity.ExpiresAt, issued.Entity.CreatedAt);
@@ -70,7 +79,9 @@ public sealed class PostgresStaffRefreshTokenService(
                     replacement,
                     existing.RoleSnapshot,
                     existing.FacilityIdSnapshot,
-                    IsGraceReplay: true);
+                    IsGraceReplay: true,
+                    existing.FacilityNameSnapshot,
+                    existing.FacilityTypeSnapshot);
             }
 
             await RevokeFamilyAsync(existing.FamilyId, now, cancellationToken);
@@ -80,7 +91,9 @@ public sealed class PostgresStaffRefreshTokenService(
                 existing.StaffUserId,
                 null,
                 existing.RoleSnapshot,
-                existing.FacilityIdSnapshot);
+                existing.FacilityIdSnapshot,
+                FacilityNameSnapshot: existing.FacilityNameSnapshot,
+                FacilityTypeSnapshot: existing.FacilityTypeSnapshot);
         }
 
         if (existing.RevokedAt is not null)
@@ -90,7 +103,9 @@ public sealed class PostgresStaffRefreshTokenService(
                 existing.StaffUserId,
                 null,
                 existing.RoleSnapshot,
-                existing.FacilityIdSnapshot);
+                existing.FacilityIdSnapshot,
+                FacilityNameSnapshot: existing.FacilityNameSnapshot,
+                FacilityTypeSnapshot: existing.FacilityTypeSnapshot);
         }
 
         if (existing.ExpiresAt <= now)
@@ -103,7 +118,9 @@ public sealed class PostgresStaffRefreshTokenService(
                 existing.StaffUserId,
                 null,
                 existing.RoleSnapshot,
-                existing.FacilityIdSnapshot);
+                existing.FacilityIdSnapshot,
+                FacilityNameSnapshot: existing.FacilityNameSnapshot,
+                FacilityTypeSnapshot: existing.FacilityTypeSnapshot);
         }
 
         var replacementToken = CreateToken(
@@ -111,6 +128,8 @@ public sealed class PostgresStaffRefreshTokenService(
             existing.FamilyId,
             existing.RoleSnapshot,
             existing.FacilityIdSnapshot,
+            existing.FacilityNameSnapshot,
+            existing.FacilityTypeSnapshot,
             now);
         existing.UsedAt = now;
         existing.ReplacedByTokenId = replacementToken.Entity.Id;
@@ -126,7 +145,9 @@ public sealed class PostgresStaffRefreshTokenService(
                 replacementToken.Entity.ExpiresAt,
                 replacementToken.Entity.CreatedAt),
             existing.RoleSnapshot,
-            existing.FacilityIdSnapshot);
+            existing.FacilityIdSnapshot,
+            FacilityNameSnapshot: existing.FacilityNameSnapshot,
+            FacilityTypeSnapshot: existing.FacilityTypeSnapshot);
     }
 
     public async Task<RevokedRefreshSession?> RevokeSessionAsync(
@@ -237,6 +258,8 @@ public sealed class PostgresStaffRefreshTokenService(
         Guid familyId,
         string roleSnapshot,
         Guid facilityIdSnapshot,
+        string facilityNameSnapshot,
+        string facilityTypeSnapshot,
         DateTimeOffset now)
     {
         var id = Guid.NewGuid();
@@ -249,6 +272,8 @@ public sealed class PostgresStaffRefreshTokenService(
             TokenHash = HashToken(rawToken),
             RoleSnapshot = roleSnapshot,
             FacilityIdSnapshot = facilityIdSnapshot,
+            FacilityNameSnapshot = facilityNameSnapshot,
+            FacilityTypeSnapshot = facilityTypeSnapshot,
             CreatedAt = now,
             ExpiresAt = now.Add(_lifetime)
         };

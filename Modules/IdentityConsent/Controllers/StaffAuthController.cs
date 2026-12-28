@@ -1,3 +1,4 @@
+using FydaHealth.Api.Modules.Facilities.Services;
 using FaydHealth.Api.Modules.IdentityConsent.DTOs;
 using FaydHealth.Api.Modules.IdentityConsent.Models;
 using FaydHealth.Api.Modules.IdentityConsent.Services;
@@ -15,6 +16,7 @@ public sealed class StaffAuthController(
     IOtpService otpService,
     ITokenService tokenService,
     IStaffRefreshTokenService refreshTokenService,
+    IFacilityDirectory facilityDirectory,
     IAuditLogger auditLogger,
     TimeProvider timeProvider) : ControllerBase
 {
@@ -89,12 +91,32 @@ public sealed class StaffAuthController(
             return Unauthorized();
         }
 
+        var facility = await facilityDirectory.GetAsync(staff.FacilityId, cancellationToken);
+        if (facility is null)
+        {
+            await auditLogger.RecordAsync(AuditEvent.Create(
+                timeProvider.GetUtcNow(),
+                "staff.mfa",
+                "denied",
+                actorId: staff.Id,
+                actorRole: staff.Role,
+                facilityId: staff.FacilityId,
+                details: "Staff facility not found."), cancellationToken);
+            return Unauthorized();
+        }
+
         var refreshToken = await refreshTokenService.IssueAsync(
             staff.Id,
             staff.Role,
             staff.FacilityId,
+            facility.Name,
+            facility.Type,
             cancellationToken);
-        var token = tokenService.CreateStaffToken(staff, refreshToken.IssuedAt);
+        var token = tokenService.CreateStaffToken(
+            staff,
+            refreshToken.IssuedAt,
+            facility.Name,
+            facility.Type);
         await auditLogger.RecordAsync(AuditEvent.Create(
             timeProvider.GetUtcNow(),
             "staff.mfa",
@@ -110,6 +132,8 @@ public sealed class StaffAuthController(
             ExpiresAt = token.ExpiresAt,
             Role = staff.Role,
             FacilityId = staff.FacilityId,
+            FacilityName = facility.Name,
+            FacilityType = facility.Type,
             FullName = staff.FullName,
             PhoneNumber = staff.PhoneNumber,
             RefreshToken = refreshToken.Token,
@@ -178,7 +202,28 @@ public sealed class StaffAuthController(
             return Unauthorized();
         }
 
-        var token = tokenService.CreateStaffToken(staff, rotation.RefreshToken.IssuedAt);
+        var facility = await facilityDirectory.GetAsync(staff.FacilityId, cancellationToken);
+        if (facility is null ||
+            !string.Equals(facility.Name, rotation.FacilityNameSnapshot, StringComparison.Ordinal) ||
+            !string.Equals(facility.Type, rotation.FacilityTypeSnapshot, StringComparison.Ordinal))
+        {
+            await refreshTokenService.RevokeAllForStaffAsync(staff.Id, cancellationToken);
+            await auditLogger.RecordAsync(AuditEvent.Create(
+                timeProvider.GetUtcNow(),
+                "staff.refresh",
+                "denied",
+                actorId: staff.Id,
+                actorRole: staff.Role,
+                facilityId: staff.FacilityId,
+                details: "Staff facility metadata changed; refresh tokens revoked."), cancellationToken);
+            return Unauthorized();
+        }
+
+        var token = tokenService.CreateStaffToken(
+            staff,
+            rotation.RefreshToken.IssuedAt,
+            facility.Name,
+            facility.Type);
         await auditLogger.RecordAsync(AuditEvent.Create(
             timeProvider.GetUtcNow(),
             "staff.refresh",
@@ -196,6 +241,8 @@ public sealed class StaffAuthController(
             ExpiresAt = token.ExpiresAt,
             Role = staff.Role,
             FacilityId = staff.FacilityId,
+            FacilityName = facility.Name,
+            FacilityType = facility.Type,
             FullName = staff.FullName,
             PhoneNumber = staff.PhoneNumber,
             RefreshToken = rotation.RefreshToken.Token,

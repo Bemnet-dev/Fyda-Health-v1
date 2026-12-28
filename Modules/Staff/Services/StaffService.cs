@@ -118,7 +118,7 @@ public class StaffService(AppDbContext db) : IStaffService
         if (staff == null) return (null, "NOT_FOUND");
         
         // Basic validation for roles
-        var validRoles = new[] { "Doctor", "Nurse", "Pharmacist", "LabTechnician" };
+        var validRoles = new[] { "Receptionist", "Doctor", "Nurse", "Pharmacist", "LabTechnician" };
         if (!validRoles.Contains(request.Role)) return (null, "INVALID_ROLE");
 
         staff.Role = request.Role;

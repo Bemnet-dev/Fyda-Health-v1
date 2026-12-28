@@ -1,31 +1,59 @@
+using FydaHealth.Api.Data;
+using FydaHealth.Api.Modules.Facilities.Models;
 using FaydHealth.Api.Modules.IdentityConsent.Models;
 using FaydHealth.Api.Modules.IdentityConsent.Services;
+using Microsoft.EntityFrameworkCore;
 
 namespace FaydHealth.Api.Modules.IdentityConsent.Services;
 
 public sealed class DevelopmentDataSeeder(
     IStaffUserStore staffUserStore,
     IPatientStore patientStore,
-    IPasswordHasher passwordHasher)
+    IPasswordHasher passwordHasher,
+    AppDbContext appDb)
 {
     public static readonly Guid FacilityId = Guid.Parse("6a1f7c1e-5b3a-4f9e-9c25-0f0a5d8b1a11");
+    public static readonly Guid PharmacyFacilityId = Guid.Parse("6a1f7c1e-5b3a-4f9e-9c25-0f0a5d8b1a22");
 
     public async Task SeedAsync(CancellationToken cancellationToken = default)
     {
-        var staff = new (string FullName, string Phone, string Role)[]
+        await EnsureFacilityAsync(
+            FacilityId,
+            "Fyda Health Central",
+            "Hospital",
+            "DEV-HOSP-001",
+            "Addis Ababa",
+            "Bole Road, Addis Ababa",
+            "+251911000001",
+            "central@fydahealth.local",
+            cancellationToken);
+        await EnsureFacilityAsync(
+            PharmacyFacilityId,
+            "Fyda Health Pharmacy",
+            "Pharmacy",
+            "DEV-PHARM-001",
+            "Addis Ababa",
+            "Bole Medhanialem, Addis Ababa",
+            "+251911000002",
+            "pharmacy@fydahealth.local",
+            cancellationToken);
+
+        var staff = new (string FullName, string Phone, string Role, Guid FacilityId)[]
         {
-            ("Dr. Selam Tesfaye", "0911000001", Shared.Authorization.AuthorizationRoles.Doctor),
-            ("Nurse Hana Girma", "0911000002", Shared.Authorization.AuthorizationRoles.Nurse),
-            ("Lab Tech Yonas Alemu", "0911000003", Shared.Authorization.AuthorizationRoles.LabTechnician),
-            ("Pharmacist Meron Bekele", "0911000004", Shared.Authorization.AuthorizationRoles.Pharmacist),
-            ("Pharmacist Rahel Tadesse", "0911000007", Shared.Authorization.AuthorizationRoles.Pharmacist),
-            ("Admin Dawit Haile", "0911000005", Shared.Authorization.AuthorizationRoles.FacilityAdmin),
-            ("Super Admin", "0911000006", Shared.Authorization.AuthorizationRoles.Admin)
+            ("Dr. Selam Tesfaye", "0911000001", Shared.Authorization.AuthorizationRoles.Doctor, FacilityId),
+            ("Nurse Hana Girma", "0911000002", Shared.Authorization.AuthorizationRoles.Nurse, FacilityId),
+            ("Lab Tech Yonas Alemu", "0911000003", Shared.Authorization.AuthorizationRoles.LabTechnician, FacilityId),
+            ("Pharmacist Meron Bekele", "0911000004", Shared.Authorization.AuthorizationRoles.Pharmacist, FacilityId),
+            ("Pharmacist Rahel Tadesse", "0911000007", Shared.Authorization.AuthorizationRoles.Pharmacist, FacilityId),
+            ("Admin Dawit Haile", "0911000005", Shared.Authorization.AuthorizationRoles.FacilityAdmin, FacilityId),
+            ("Super Admin", "0911000006", Shared.Authorization.AuthorizationRoles.Admin, FacilityId),
+            ("Receptionist Selamawit Kassa", "0911000008", Shared.Authorization.AuthorizationRoles.Receptionist, FacilityId),
+            ("Pharmacy Admin Liya Bekele", "0911000009", Shared.Authorization.AuthorizationRoles.FacilityAdmin, PharmacyFacilityId)
         };
 
         // Seed missing rows individually so a partially seeded database converges
         // without duplicating staff accounts on restart.
-        var missingStaff = new List<(string FullName, string Phone, string Role)>();
+        var missingStaff = new List<(string FullName, string Phone, string Role, Guid FacilityId)>();
         foreach (var person in staff)
         {
             if (await staffUserStore.FindByPhoneAsync(person.Phone, cancellationToken) is null)
@@ -45,7 +73,7 @@ public sealed class DevelopmentDataSeeder(
                     PhoneNumber = person.Phone,
                     PasswordHash = passwordHash,
                     Role = person.Role,
-                    FacilityId = FacilityId
+                    FacilityId = person.FacilityId
                 }, cancellationToken);
             }
         }
@@ -69,6 +97,47 @@ public sealed class DevelopmentDataSeeder(
             Phone = "0911556677",
             Region = "Oromia"
         }, cancellationToken);
+    }
+
+    private async Task EnsureFacilityAsync(
+        Guid facilityId,
+        string name,
+        string type,
+        string licenseNumber,
+        string region,
+        string address,
+        string contactPhone,
+        string contactEmail,
+        CancellationToken cancellationToken)
+    {
+        var facility = await appDb.Facilities
+            .FirstOrDefaultAsync(item => item.FacilityId == facilityId, cancellationToken);
+        if (facility is null)
+        {
+            appDb.Facilities.Add(new Facility
+            {
+                FacilityId = facilityId,
+                Name = name,
+                Type = type,
+                LicenseNumber = licenseNumber,
+                Region = region,
+                Address = address,
+                ContactPhone = contactPhone,
+                ContactEmail = contactEmail,
+                Status = "Verified",
+                CreatedAt = DateTimeOffset.UtcNow,
+                VerifiedAt = DateTimeOffset.UtcNow
+            });
+        }
+        else
+        {
+            facility.Name = name;
+            facility.Type = type;
+            facility.Status = "Verified";
+            facility.VerifiedAt ??= DateTimeOffset.UtcNow;
+        }
+
+        await appDb.SaveChangesAsync(cancellationToken);
     }
 
     private async Task SeedPatientIfMissingAsync(Patient patient, CancellationToken cancellationToken)

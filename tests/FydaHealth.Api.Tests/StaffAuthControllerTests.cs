@@ -1,4 +1,5 @@
 using System.IdentityModel.Tokens.Jwt;
+using FydaHealth.Api.Modules.Facilities.Services;
 using FaydHealth.Api.Configuration;
 using FaydHealth.Api.Modules.IdentityConsent.Controllers;
 using FaydHealth.Api.Modules.IdentityConsent.DTOs;
@@ -29,7 +30,14 @@ public sealed class StaffAuthControllerTests
         Assert.False(string.IsNullOrWhiteSpace(session.RefreshToken));
         Assert.NotEqual(session.AccessToken, session.RefreshToken);
         Assert.Equal(Now.AddDays(7), session.RefreshTokenExpiresAt);
+        Assert.Equal("Test Facility", session.FacilityName);
+        Assert.Equal("Hospital", session.FacilityType);
         Assert.Single(setup.RefreshTokens.Tokens);
+
+        var handler = new JwtSecurityTokenHandler { MapInboundClaims = false };
+        var token = handler.ReadJwtToken(session.AccessToken);
+        Assert.Equal("Test Facility", token.Claims.Single(claim => claim.Type == "facility_name").Value);
+        Assert.Equal("Hospital", token.Claims.Single(claim => claim.Type == "facility_type").Value);
 
         setup.Clock.Advance(TimeSpan.FromMinutes(1));
         var rotated = await setup.Controller.Refresh(
@@ -40,6 +48,8 @@ public sealed class StaffAuthControllerTests
         Assert.NotEqual(session.RefreshToken, next.RefreshToken);
         Assert.NotEqual(session.AccessToken, next.AccessToken);
         Assert.Equal(Now.AddDays(7).AddMinutes(1), next.RefreshTokenExpiresAt);
+        Assert.Equal("Test Facility", next.FacilityName);
+        Assert.Equal("Hospital", next.FacilityType);
         Assert.Equal(2, setup.RefreshTokens.Tokens.Count);
 
         setup.Clock.Advance(TimeSpan.FromSeconds(16));
@@ -168,6 +178,25 @@ public sealed class StaffAuthControllerTests
             auditEvent.Action == "staff.refresh" &&
             auditEvent.Outcome == "denied" &&
             auditEvent.Details == "Staff role or facility changed; refresh tokens revoked.");
+    }
+
+    [Fact]
+    public async Task RefreshRejectsFacilityMetadataChangeAndRevokesAllStaffTokens()
+    {
+        var setup = await CreateSetupAsync();
+        var session = await SignInAsync(setup.Controller);
+        setup.Facilities.Update(FacilityId, name: "Test Facility", type: "Clinic");
+
+        var result = await setup.Controller.Refresh(
+            new StaffRefreshDTO { RefreshToken = session.RefreshToken! },
+            CancellationToken.None);
+
+        Assert.IsType<UnauthorizedResult>(result.Result);
+        Assert.All(setup.RefreshTokens.Tokens, token => Assert.NotNull(token.RevokedAt));
+        Assert.Contains(setup.Audit.Events, auditEvent =>
+            auditEvent.Action == "staff.refresh" &&
+            auditEvent.Outcome == "denied" &&
+            auditEvent.Details == "Staff facility metadata changed; refresh tokens revoked.");
     }
 
     [Fact]
@@ -359,6 +388,11 @@ public sealed class StaffAuthControllerTests
             SigningKey = "unit-test-signing-key-that-is-at-least-32-bytes-long"
         });
         var refreshTokens = new InMemoryStaffRefreshTokenService(clock);
+        var facilities = new InMemoryFacilityDirectory(new FacilitySummary(
+            FacilityId,
+            "Test Facility",
+            "Hospital",
+            "Verified"));
         var audit = new InMemoryAuditLogger(NullLogger<InMemoryAuditLogger>.Instance);
         var controller = new StaffAuthController(
             staffStore,
@@ -366,15 +400,17 @@ public sealed class StaffAuthControllerTests
             new InMemoryOtpService(new NullNotificationSender(), clock, () => "123456"),
             new TokenService(options, clock),
             refreshTokens,
+            facilities,
             audit,
             clock);
-        return new Setup(clock, staff, refreshTokens, audit, controller);
+        return new Setup(clock, staff, refreshTokens, facilities, audit, controller);
     }
 
     private sealed record Setup(
         MutableTimeProvider Clock,
         StaffUser Staff,
         InMemoryStaffRefreshTokenService RefreshTokens,
+        InMemoryFacilityDirectory Facilities,
         InMemoryAuditLogger Audit,
         StaffAuthController Controller);
 

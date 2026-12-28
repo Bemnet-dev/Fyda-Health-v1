@@ -19,5 +19,8 @@ public sealed class ConsentOptions
     public int RequestLifetimeMinutes { get; init; } = 10;
 
     [Required]
+    public string DevFaydaLoginUrl { get; init; } = "http://localhost:5211/dev/fayda/login";
+
+    [Required]
     public string DevFaydaCallbackUrl { get; init; } = "http://localhost:5173/consent/fayda/callback";
 }
