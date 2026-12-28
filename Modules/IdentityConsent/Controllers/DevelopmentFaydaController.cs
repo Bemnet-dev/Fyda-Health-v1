@@ -2,6 +2,8 @@ using System.Text.Encodings.Web;
 using FaydHealth.Api.Configuration;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace FaydHealth.Api.Modules.IdentityConsent.Controllers;
@@ -15,9 +17,9 @@ namespace FaydHealth.Api.Modules.IdentityConsent.Controllers;
 [AllowAnonymous]
 public sealed class DevelopmentFaydaController(
     IOptions<ConsentOptions> options,
-    IHostEnvironment environment) : ControllerBase
+    IHostEnvironment environment,
+    ILogger<DevelopmentFaydaController> logger) : ControllerBase
 {
-    private const string DevVerificationCode = "123456";
     private readonly ConsentOptions _options = options.Value;
 
     [HttpGet("/dev/fayda/login")]
@@ -34,10 +36,23 @@ public sealed class DevelopmentFaydaController(
         }
 
         var callbackBase = new Uri(_options.DevFaydaCallbackUrl).GetLeftPart(UriPartial.Path);
+        var callbackUrl = QueryHelpers.AddQueryString(
+            callbackBase,
+            new Dictionary<string, string?>
+            {
+                ["state"] = state,
+                ["code"] = _options.DevFaydaCode
+            });
+        logger.LogInformation(
+            "[DEV FAKE FAYDA] page opened: code={Code} state={State} callbackUrl={CallbackUrl}",
+            _options.DevFaydaCode,
+            state,
+            callbackUrl);
+
         var encodedState = HtmlEncoder.Default.Encode(state);
-        var encodedCode = HtmlEncoder.Default.Encode($"dev:{nonce}");
+        var encodedCode = HtmlEncoder.Default.Encode(_options.DevFaydaCode);
         var encodedCallback = HtmlEncoder.Default.Encode(callbackBase);
-        var encodedDevCode = HtmlEncoder.Default.Encode(DevVerificationCode);
+        var encodedDevCode = HtmlEncoder.Default.Encode(_options.DevFaydaCode);
 
         var html = $$"""
             <!doctype html>

@@ -15,6 +15,8 @@ using FaydHealth.Api.Shared.Notifications;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -73,6 +75,25 @@ public sealed class ConsentRequestsControllerTests
 
         Assert.IsType<BadRequestObjectResult>(direct.Result);
         Assert.Single(setup.Requests.Requests);
+    }
+
+    [Fact]
+    public async Task CompleteAcceptsConfiguredSimpleDevCode()
+    {
+        var options = new ConsentOptions();
+        var setup = CreateController(options);
+        var created = await CreateRequestAsync(setup.Controller);
+
+        var result = await setup.Controller.Complete(
+            created.RequestId,
+            new CompleteConsentRequestDTO
+            {
+                Code = options.DevFaydaCode,
+                State = created.State
+            },
+            CancellationToken.None);
+
+        Assert.IsType<ConsentApprovalPromptDTO>(Assert.IsType<OkObjectResult>(result.Result).Value);
     }
 
     [Fact]
@@ -220,15 +241,17 @@ public sealed class ConsentRequestsControllerTests
         return (response.RequestId, query["state"].ToString(), query["nonce"].ToString());
     }
 
-    private static (ConsentRequestsController Controller, TestConsentGrantStore Grants, InMemoryConsentRequestStore Requests) CreateController()
+    private static (ConsentRequestsController Controller, TestConsentGrantStore Grants, InMemoryConsentRequestStore Requests) CreateController(
+        ConsentOptions? options = null)
     {
+        var consentOptions = options ?? new ConsentOptions();
         var requestStore = new InMemoryConsentRequestStore();
         var grantStore = new TestConsentGrantStore();
         var timeProvider = new MutableTimeProvider(Now);
         var controller = new ConsentRequestsController(
             requestStore,
             grantStore,
-            new FakeFaydaClient(Options.Create(new ConsentOptions())),
+            new FakeFaydaClient(Options.Create(consentOptions)),
             new TestPatientIdentityResolver(),
             new InMemoryFacilityDirectory(new FacilitySummary(
                 FacilityId,
@@ -237,8 +260,10 @@ public sealed class ConsentRequestsControllerTests
                 "Verified")),
             new TestTokenService(timeProvider),
             new InMemoryAuditLogger(NullLogger<InMemoryAuditLogger>.Instance),
-            Options.Create(new ConsentOptions()),
-            timeProvider);
+            Options.Create(consentOptions),
+            timeProvider,
+            new TestHostEnvironment(),
+            NullLogger<ConsentRequestsController>.Instance);
         var httpContext = new DefaultHttpContext
         {
             User = new ClaimsPrincipal(new ClaimsIdentity(
@@ -250,6 +275,14 @@ public sealed class ConsentRequestsControllerTests
         };
         controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
         return (controller, grantStore, requestStore);
+    }
+
+    private sealed class TestHostEnvironment : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = Environments.Development;
+        public string ApplicationName { get; set; } = "FydaHealth.Api.Tests";
+        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
 
     private sealed class TestConsentGrantStore : IConsentGrantStore

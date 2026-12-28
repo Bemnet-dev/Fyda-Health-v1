@@ -11,6 +11,7 @@ using FaydHealth.Api.Shared.Authorization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace FaydHealth.Api.Modules.IdentityConsent.Controllers;
@@ -26,9 +27,10 @@ public sealed class ConsentRequestsController(
     ITokenService tokenService,
     IAuditLogger auditLogger,
     IOptions<ConsentOptions> consentOptions,
-    TimeProvider timeProvider) : ControllerBase
+    TimeProvider timeProvider,
+    IHostEnvironment environment,
+    ILogger<ConsentRequestsController> logger) : ControllerBase
 {
-    private static readonly TimeSpan ApprovalLifetime = TimeSpan.FromMinutes(5);
     private readonly ConsentOptions _options = consentOptions.Value;
 
     [HttpPost]
@@ -88,10 +90,30 @@ public sealed class ConsentRequestsController(
             consentRequestId: request.Id,
             details: "Fayda login flow."), cancellationToken);
 
+        var loginUrl = faydaClient.BuildLoginUrl(state, nonce);
+        if (environment.IsDevelopment())
+        {
+            var callbackUrl = QueryHelpers.AddQueryString(
+                new Uri(_options.DevFaydaCallbackUrl).GetLeftPart(UriPartial.Path),
+                new Dictionary<string, string?>
+                {
+                    ["state"] = state,
+                    ["code"] = _options.DevFaydaCode
+                });
+            logger.LogInformation(
+                "[DEV CONSENT] requestId={RequestId} complete body: {{\"code\":\"{Code}\",\"state\":\"{State}\"}} expiresAt={ExpiresAt:O} loginUrl={LoginUrl} callbackUrl={CallbackUrl}",
+                request.Id,
+                _options.DevFaydaCode,
+                state,
+                request.ExpiresAt,
+                loginUrl,
+                callbackUrl);
+        }
+
         return Ok(new CreateConsentRequestResponseDTO
         {
             RequestId = request.Id,
-            FaydaLoginUrl = faydaClient.BuildLoginUrl(state, nonce),
+            FaydaLoginUrl = loginUrl,
             ExpiresAt = request.ExpiresAt
         });
     }
@@ -134,7 +156,7 @@ public sealed class ConsentRequestsController(
         }
 
         var approvalToken = NewToken();
-        var approvalExpiresAt = timeProvider.GetUtcNow().Add(ApprovalLifetime);
+        var approvalExpiresAt = timeProvider.GetUtcNow().AddMinutes(_options.ApprovalLifetimeMinutes);
         if (!await requestStore.CompleteFaydaAsync(
                 requestId,
                 identity,
