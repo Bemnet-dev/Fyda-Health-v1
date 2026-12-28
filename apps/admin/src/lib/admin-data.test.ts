@@ -298,7 +298,7 @@ describe('staff data', () => {
       ),
     ).toEqual(['staff-abdul'])
     expect(
-      filterStaff(INITIAL_STAFF, 'platform admin', 'All').map(
+      filterStaff(INITIAL_STAFF, 'system administrator', 'All').map(
         (item) => item.id,
       ),
     ).toEqual(['staff-meron-admin'])

@@ -1,10 +1,8 @@
 import {
   clearConsentApproval,
-  readConsentApproval,
+  listConsentApprovals,
   type StoredConsentApproval,
 } from './consent-flow'
-
-const APPROVAL_PREFIX = 'fyda.consent.approval.'
 
 function normalizeName(name: string) {
   return name.trim().toLowerCase().replace(/\s+/g, ' ')
@@ -21,20 +19,6 @@ function matches(
   )
 }
 
-function listStoredApprovals(): StoredConsentApproval[] {
-  if (typeof sessionStorage === 'undefined') return []
-
-  const approvals: StoredConsentApproval[] = []
-  for (let index = 0; index < sessionStorage.length; index += 1) {
-    const key = sessionStorage.key(index)
-    if (!key?.startsWith(APPROVAL_PREFIX)) continue
-    const requestId = key.slice(APPROVAL_PREFIX.length)
-    const approval = readConsentApproval(requestId)
-    if (approval) approvals.push(approval)
-  }
-  return approvals
-}
-
 export function findVerifiedConsentApproval({
   facilityId,
   patientName,
@@ -46,7 +30,7 @@ export function findVerifiedConsentApproval({
 }): StoredConsentApproval | null {
   if (!facilityId || !patientName) return null
 
-  const active = listStoredApprovals()
+  const active = listConsentApprovals()
     .filter((approval) => matches(approval, facilityId, patientName))
     .filter(
       (approval) =>
@@ -73,7 +57,7 @@ export function clearMatchingConsentApprovals({
 }) {
   if (!facilityId || !patientName) return
 
-  for (const approval of listStoredApprovals()) {
+  for (const approval of listConsentApprovals()) {
     if (matches(approval, facilityId, patientName)) {
       clearConsentApproval(approval.requestId)
     }

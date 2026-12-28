@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import { formatCountdown, useCountdown } from '../lib/countdown'
 import { canManageConsent } from '../lib/roles'
-import { getStaffSession } from '../lib/session'
+import { requireStaffAccess } from '../lib/staff-route'
 
 export const Route = createFileRoute(
   '/consent/requests/$requestId/waiting',
@@ -39,12 +39,9 @@ export const Route = createFileRoute(
       : {}),
   }),
   beforeLoad: () => {
-    const session = getStaffSession()
-    if (!session) {
-      throw redirect({ to: '/login', search: { reason: 'required' } })
-    }
-    if (!canManageConsent(session.role)) {
-      throw redirect({ to: '/forbidden' })
+    const session = requireStaffAccess()
+    if (!canManageConsent(session)) {
+      throw redirect({ to: '/access-denied' })
     }
   },
   component: WaitingPage,

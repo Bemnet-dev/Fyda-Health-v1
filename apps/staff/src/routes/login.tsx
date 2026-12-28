@@ -1,3 +1,4 @@
+import { GENERIC_LOGIN_ERROR, canAccessApp } from '@fyda/auth'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { Button } from '@fyda/ui/components/button'
 import {
@@ -83,7 +84,7 @@ function LoginPage() {
     event.preventDefault()
     setError(null)
     if (!phoneNumber.trim() || !password) {
-      setError('Enter your phone number and password.')
+      setError(GENERIC_LOGIN_ERROR)
       return
     }
 
@@ -93,8 +94,8 @@ function LoginPage() {
       setChallengeId(challenge.challengeId)
       setCode('')
       setStep('code')
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Sign-in failed.')
+    } catch {
+      setError(GENERIC_LOGIN_ERROR)
     } finally {
       setBusy(null)
     }
@@ -105,29 +106,34 @@ function LoginPage() {
     setError(null)
     if (!challengeId) {
       resetFlow()
+      setError(GENERIC_LOGIN_ERROR)
       return
     }
     if (!/^\d{6}$/.test(code)) {
-      setError('Enter the 6-digit verification code.')
+      setError(GENERIC_LOGIN_ERROR)
       return
     }
 
     setBusy('code')
     try {
-      const session = await verifyStaffCode(challengeId, code)
+      const response = await verifyStaffCode(challengeId, code)
       const facilityName =
-        session.facilityName ??
-        DEMO_FACILITIES.find((facility) => facility.id === session.facilityId)
+        response.facilityName ??
+        DEMO_FACILITIES.find((facility) => facility.id === response.facilityId)
           ?.name
-      saveSession({ ...session, facilityName })
-      const home = staffHomePath(session.role)
+      const session = saveSession({ ...response, facilityName })
+      if (!canAccessApp('staff', session)) {
+        await navigate({ to: '/access-denied' })
+        return
+      }
+      const home = staffHomePath(session)
       if (home === '/lab') {
         await navigate({ to: '/lab', search: { view: 'dashboard' } })
       } else {
         await navigate({ to: home })
       }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Verification failed.')
+    } catch {
+      setError(GENERIC_LOGIN_ERROR)
     } finally {
       setBusy(null)
     }

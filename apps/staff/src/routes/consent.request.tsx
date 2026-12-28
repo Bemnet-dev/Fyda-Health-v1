@@ -11,7 +11,7 @@ import { type FormEvent, useState } from 'react'
 import { createConsentRequest } from '../lib/consent-api'
 import { findDemoPatient } from '../lib/demo-patients'
 import { canManageConsent } from '../lib/roles'
-import { getStaffSession } from '../lib/session'
+import { requireStaffAccess } from '../lib/staff-route'
 
 type ConsentScope = components['schemas']['ConsentScope']
 
@@ -47,12 +47,9 @@ export const Route = createFileRoute('/consent/request')({
       : {}),
   }),
   beforeLoad: () => {
-    const session = getStaffSession()
-    if (!session) {
-      throw redirect({ to: '/login', search: { reason: 'required' } })
-    }
-    if (!canManageConsent(session.role)) {
-      throw redirect({ to: '/forbidden' })
+    const session = requireStaffAccess()
+    if (!canManageConsent(session)) {
+      throw redirect({ to: '/access-denied' })
     }
   },
   component: ConsentRequestPage,

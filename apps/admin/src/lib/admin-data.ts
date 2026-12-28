@@ -261,7 +261,7 @@ export const STAFF_ROLE_LABELS: Record<StaffRole, string> = {
   LabTechnician: 'Lab technician',
   Pharmacist: 'Pharmacist',
   FacilityAdmin: 'Facility admin',
-  Admin: 'Platform admin',
+  Admin: 'System administrator',
 }
 
 export const INITIAL_STAFF: AdminStaff[] = [

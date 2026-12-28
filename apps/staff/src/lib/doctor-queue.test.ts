@@ -5,7 +5,10 @@ import {
   mapQueueVitals,
 } from './doctor-queue'
 import { getDoctorQueue } from './doctor-visit-api'
-import { saveConsentApproval } from './consent-flow'
+import {
+  clearAllConsentApprovals,
+  saveConsentApproval,
+} from './consent-flow'
 import { clearSession, saveSession } from './session'
 
 function jsonResponse(body: unknown, status = 200) {
@@ -169,11 +172,13 @@ describe('mapDoctorQueueItem', () => {
 describe('doctor queue API', () => {
   beforeEach(() => {
     sessionStorage.clear()
+    clearAllConsentApprovals()
     clearSession()
     signIn()
   })
 
   afterEach(() => {
+    clearAllConsentApprovals()
     vi.unstubAllGlobals()
   })
 
@@ -203,6 +208,8 @@ describe('doctor queue API', () => {
       approvalToken: 'token-1',
       patientName: 'Almaz Bekele',
       facilityId: 'facility-1',
+      facilityName: 'Fyda Health Central',
+      facilityType: 'Hospital',
       scope: 'Encounter',
       purpose: 'Care',
       expiresAt,

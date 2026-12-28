@@ -1,4 +1,7 @@
-import type { AuthSession } from './session'
+import type { AuthTokenResponse } from './session'
+
+export const GENERIC_LOGIN_ERROR =
+  'Sign-in failed. Check your details and try again.'
 
 export interface LoginChallenge {
   challengeId: string
@@ -46,12 +49,27 @@ export function loginWithPassword(phoneNumber: string, password: string) {
 }
 
 export function submitLoginCode(challengeId: string, code: string) {
-  return postJson<AuthSession>('/api/v1/auth/staff/mfa', {
+  return postJson<AuthTokenResponse>('/api/v1/auth/staff/mfa', {
     challengeId,
     code,
   })
 }
 
 export function refreshTokens(refreshToken: string) {
-  return postJson<AuthSession>('/api/v1/auth/staff/refresh', { refreshToken })
+  return postJson<AuthTokenResponse>('/api/v1/auth/staff/refresh', {
+    refreshToken,
+  })
+}
+
+export function loginPatientWithFaydaId(faydaId: string) {
+  return postJson<LoginChallenge | null>('/api/v1/auth/patient/login', {
+    faydaId: faydaId.trim(),
+  })
+}
+
+export function submitPatientLoginCode(challengeId: string, code: string) {
+  return postJson<AuthTokenResponse>('/api/v1/auth/patient/login/verify', {
+    challengeId,
+    code,
+  })
 }

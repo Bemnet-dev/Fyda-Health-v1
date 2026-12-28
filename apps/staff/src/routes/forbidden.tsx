@@ -1,10 +1,8 @@
-import { createFileRoute } from '@tanstack/react-router'
-import { ForbiddenPage } from '@fyda/ui/components/error-page'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 
 export const Route = createFileRoute('/forbidden')({
-  component: ForbiddenRoute,
+  beforeLoad: () => {
+    throw redirect({ to: '/access-denied' })
+  },
+  component: () => null,
 })
-
-function ForbiddenRoute() {
-  return <ForbiddenPage homeHref="/" />
-}

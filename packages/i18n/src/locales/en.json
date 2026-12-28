@@ -77,9 +77,9 @@
       "verifying": "Verifying",
       "cancel": "Cancel",
       "differentPhone": "Use a different phone number",
-      "demoLive": "Demo pharmacist: {{phone}} · {{password}} · the verification code is in the API log",
-      "demoSecondPharmacist": "Second pharmacist: {{phone}} · {{password}}",
-      "noAccessDemo": "Non-pharmacy account: {{phone}} · {{password}}",
+      "demoLive": "Demo account: {{phone}} · {{password}} · the verification code is in the API log",
+      "demoSecondPharmacist": "Second demo account: {{phone}} · {{password}}",
+      "noAccessDemo": "Demo account: {{phone}} · {{password}}",
       "needAccess": "Need access? Contact your facility administrator.",
       "reason": {
         "required": "Sign in to open the pharmacy workspace.",
@@ -293,6 +293,8 @@
       "title": "Access denied",
       "description": "Your account does not have access to the pharmacy workspace.",
       "signedInAs": "Signed in as {{name}} ({{role}})",
+      "staffAppHint": "Your account manages a hospital or clinic. Open the staff app to continue.",
+      "openStaffApp": "Go to staff app",
       "signOut": "Sign out and switch account"
     },
     "common": {
@@ -935,7 +937,7 @@
   "admin": {
     "console": "Fyda Health console",
     "roles": {
-      "superAdmin": "Super administrator"
+      "systemAdmin": "System administrator"
     },
     "nav": {
       "home": "Home",
@@ -962,6 +964,20 @@
       "profile": "Profile",
       "signOut": "Sign out"
     }
+  },
+  "staffNav": {
+    "frontDesk": "Front desk",
+    "doctor": "Doctor",
+    "lab": "Laboratory",
+    "facilityAdmin": "Facility admin"
+  },
+  "staffAccessDenied": {
+    "title": "Access denied",
+    "description": "Your account does not have access to the staff app.",
+    "signedInAs": "Signed in as {{name}}",
+    "pharmacyHint": "Your account manages a pharmacy facility. Open the pharmacy app to continue.",
+    "openPharmacyApp": "Go to pharmacy app",
+    "signOut": "Sign out and switch account"
   },
   "deskDashboard": {
     "nav": "Dashboard",

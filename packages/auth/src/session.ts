@@ -1,25 +1,45 @@
 import { useSyncExternalStore } from 'react'
 import { AuthRequestError, refreshTokens } from './api'
+import { isSessionExpired, type FacilityType, type Role } from './roles'
+import { decodeAccessToken } from './token'
+
+export interface AuthTokenResponse {
+  accessToken: string | null
+  tokenType?: string | null
+  expiresAt: string
+  role?: string | null
+  facilityId?: string | null
+  facilityName?: string | null
+  facilityType?: string | null
+  fullName?: string | null
+  phoneNumber?: string | null
+  refreshToken?: string | null
+  refreshTokenExpiresAt?: string | null
+}
 
 export interface AuthSession {
   accessToken: string
-  refreshToken?: string
+  refreshToken?: string | null
   tokenType: string
   expiresAt: string
-  role: string
+  role: Role | null
+  roles: Role[]
+  facilityType: FacilityType | null
   facilityId?: string | null
   facilityName?: string
   fullName?: string
   phoneNumber?: string
 }
 
+export interface AuthSessionInput extends AuthTokenResponse {
+  accessToken: string | null
+}
+
 export type SignOutReason = 'required' | 'expired' | 'idle' | 'manual'
 export type AuthClearedListener = (reason: SignOutReason) => void
 
-const REFRESH_STORAGE_KEY = 'fyda.auth.refresh'
-
 let session: AuthSession | null = null
-let restorePromise: Promise<AuthSession | null> | null = null
+let refreshPromise: Promise<AuthSession> | null = null
 let signOutReason: SignOutReason = 'expired'
 const listeners = new Set<() => void>()
 const clearedListeners = new Set<AuthClearedListener>()
@@ -39,8 +59,23 @@ function getSnapshot() {
   return session
 }
 
-function storage() {
-  return typeof window === 'undefined' ? null : window.sessionStorage
+export function normalizeAuthSession(next: AuthSessionInput): AuthSession {
+  const accessToken = next.accessToken ?? ''
+  const claims = decodeAccessToken(accessToken)
+
+  return {
+    accessToken,
+    refreshToken: next.refreshToken ?? undefined,
+    tokenType: next.tokenType ?? 'Bearer',
+    expiresAt: claims.expiresAt ?? next.expiresAt,
+    role: claims.role,
+    roles: claims.roles,
+    facilityType: claims.facilityType,
+    facilityId: claims.facilityId ?? next.facilityId ?? null,
+    facilityName: claims.facilityName ?? next.facilityName ?? undefined,
+    fullName: next.fullName ?? claims.fullName ?? undefined,
+    phoneNumber: next.phoneNumber ?? undefined,
+  }
 }
 
 export function useAuthSession() {
@@ -62,61 +97,56 @@ export function onAuthSessionCleared(listener: AuthClearedListener) {
   }
 }
 
-export function saveAuthSession(next: AuthSession) {
-  session = next
+export function saveAuthSession(next: AuthSessionInput) {
+  session = normalizeAuthSession(next)
   signOutReason = 'expired'
-  const store = storage()
-  if (store) {
-    if (next.refreshToken) {
-      store.setItem(REFRESH_STORAGE_KEY, next.refreshToken)
-    } else {
-      store.removeItem(REFRESH_STORAGE_KEY)
-    }
-  }
   emit()
+  return session
 }
 
 export function clearAuthSession(reason: SignOutReason = 'expired') {
   session = null
   signOutReason = reason
-  storage()?.removeItem(REFRESH_STORAGE_KEY)
   emit()
   for (const listener of clearedListeners) listener(reason)
 }
 
-export async function refreshAuthSession(): Promise<AuthSession> {
-  const refreshToken = storage()?.getItem(REFRESH_STORAGE_KEY)
+export function refreshAuthSession(): Promise<AuthSession> {
+  if (refreshPromise) return refreshPromise
+
+  const refreshToken = session?.refreshToken
   if (!refreshToken) {
-    throw new Error('This session cannot be refreshed. Sign in again.')
+    return Promise.reject(
+      new Error('This session cannot be refreshed. Sign in again.'),
+    )
   }
 
-  try {
-    const refreshed = await refreshTokens(refreshToken)
-    const next: AuthSession = {
-      ...refreshed,
-      facilityId: refreshed.facilityId ?? session?.facilityId,
-      facilityName: refreshed.facilityName ?? session?.facilityName,
+  refreshPromise = (async () => {
+    try {
+      const refreshed = await refreshTokens(refreshToken)
+      return saveAuthSession({
+        ...refreshed,
+        facilityId: refreshed.facilityId ?? session?.facilityId,
+        facilityName: refreshed.facilityName ?? session?.facilityName,
+      })
+    } catch (cause) {
+      if (cause instanceof AuthRequestError && cause.status === 401) {
+        clearAuthSession('expired')
+      }
+      throw cause
+    } finally {
+      refreshPromise = null
     }
-    saveAuthSession(next)
-    return next
-  } catch (cause) {
-    if (cause instanceof AuthRequestError && cause.status === 401) {
-      clearAuthSession('expired')
-    }
-    throw cause
-  }
+  })()
+
+  return refreshPromise
 }
 
 export async function restoreAuthSession(): Promise<AuthSession | null> {
-  if (session) return session
-  if (restorePromise) return restorePromise
-  if (!storage()?.getItem(REFRESH_STORAGE_KEY)) return null
-
-  restorePromise = refreshAuthSession()
-    .catch(() => null)
-    .finally(() => {
-      restorePromise = null
-    })
-
-  return restorePromise
+  if (!session) return null
+  if (isSessionExpired(session)) {
+    clearAuthSession('expired')
+    return null
+  }
+  return session
 }

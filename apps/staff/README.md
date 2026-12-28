@@ -18,9 +18,9 @@ The dev server proxies other `/api` traffic to `VITE_API_PROXY`
 The staff sign-in flow is a full-screen two-step flow: phone number and
 password, then the 6-digit verification code. The backend returns the staff
 role and facility with the session, so there is no authenticator setup or
-facility picker step. The access token lives only in memory; the refresh token
-is kept in `sessionStorage`, so a same-tab reload restores the session without
-persisting the access token.
+facility picker step. The access token, refresh token, and consent approval
+details live only in memory and are never written to browser storage, so a
+reload returns to sign-in.
 
 ## Backend
 

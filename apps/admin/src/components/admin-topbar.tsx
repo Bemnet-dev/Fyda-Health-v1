@@ -26,7 +26,7 @@ function AdminTopbar() {
   const navigate = useNavigate()
   const session = useAuthSession()
   const displayName =
-    session?.fullName?.trim() || session?.phoneNumber || 'Super admin'
+    session?.fullName?.trim() || session?.phoneNumber || 'System administrator'
   const [openMenu, setOpenMenu] = useState<'notifications' | 'account' | null>(
     null,
   )
@@ -168,7 +168,7 @@ function AdminTopbar() {
               {displayName}
             </span>
             <span className="block text-[11px] text-[#5E768A]">
-              {t('admin.roles.superAdmin')}
+              {t('admin.roles.systemAdmin')}
             </span>
           </span>
           <ChevronDown
@@ -186,7 +186,7 @@ function AdminTopbar() {
                 {displayName}
               </p>
               <p className="text-xs text-[#5E768A]">
-                {t('admin.roles.superAdmin')}
+                {t('admin.roles.systemAdmin')}
               </p>
             </div>
             <Link

@@ -93,7 +93,7 @@ function ApprovalsPage() {
     <section className="mx-auto flex w-full max-w-[1440px] flex-col gap-5">
       <header>
         <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-[#5E768A]">
-          <span>Super administrator</span>
+          <span>System administrator</span>
           <ChevronRight aria-hidden="true" className="size-3.5" />
           <span className="font-medium text-[#0077CC]">Approvals</span>
         </nav>

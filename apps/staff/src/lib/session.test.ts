@@ -7,12 +7,29 @@ import {
   saveSession,
 } from './session'
 
+function base64Url(value: string) {
+  return btoa(value).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
+}
+
+function token(payload: Record<string, unknown>) {
+  return `${base64Url(JSON.stringify({ alg: 'none', typ: 'JWT' }))}.${base64Url(
+    JSON.stringify(payload),
+  )}.signature`
+}
+
+const futureExp = Math.floor(Date.parse('2030-01-01T00:00:00.000Z') / 1000)
+
 const session = {
-  accessToken: 'access-token',
+  accessToken: token({
+    role: 'Doctor',
+    facility_type: 'Hospital',
+    facility_id: 'facility-1',
+    facility_name: 'Fyda Health Central',
+    exp: futureExp,
+  }),
   refreshToken: 'refresh-token',
   tokenType: 'Bearer',
-  expiresAt: new Date().toISOString(),
-  role: 'Doctor',
+  expiresAt: '2030-01-01T00:00:00.000Z',
   fullName: 'Dr. Selam Tesfaye',
   phoneNumber: '0911000001',
 }
@@ -20,16 +37,23 @@ const session = {
 describe('staff session', () => {
   beforeEach(() => {
     sessionStorage.clear()
+    localStorage.clear()
     queryClient.clear()
     clearSession('expired')
   })
 
-  it('persists only the refresh token in session storage', () => {
+  it('keeps tokens in memory only and reads role from the access token', () => {
     saveSession(session)
 
-    expect(getStaffSession()).toEqual(session)
-    expect(sessionStorage.getItem('fyda.staff.refresh')).toBe('refresh-token')
-    expect(sessionStorage.getItem('fyda.staff.session')).toBeNull()
+    expect(getStaffSession()).toMatchObject({
+      role: 'Doctor',
+      roles: ['Doctor'],
+      facilityType: 'Hospital',
+      fullName: 'Dr. Selam Tesfaye',
+      phoneNumber: '0911000001',
+    })
+    expect(sessionStorage.length).toBe(0)
+    expect(localStorage.length).toBe(0)
   })
 
   it('clears the session, refresh token, and cached query data on sign out', () => {
@@ -39,7 +63,8 @@ describe('staff session', () => {
     clearSession('idle')
 
     expect(getStaffSession()).toBeNull()
-    expect(sessionStorage.getItem('fyda.staff.refresh')).toBeNull()
+    expect(sessionStorage.length).toBe(0)
+    expect(localStorage.length).toBe(0)
     expect(queryClient.getQueryData(['patient', '123'])).toBeUndefined()
     expect(getSignOutReason()).toBe('idle')
   })

@@ -1,14 +1,23 @@
-export const STAFF_ROLES = [
-  'Doctor',
-  'Nurse',
-  'Receptionist',
-  'LabTechnician',
-  'Pharmacist',
-  'FacilityAdmin',
-  'Admin',
-] as const
+import {
+  ROLES,
+  STAFF_ROLES as AUTH_STAFF_ROLES,
+  getUserRoles,
+  isRole,
+  type AccessUser,
+  type Role,
+  type StaffRole as AuthStaffRole,
+} from '@fyda/auth'
 
-export type StaffRole = (typeof STAFF_ROLES)[number]
+export const STAFF_ROLES = AUTH_STAFF_ROLES
+
+export type StaffRole = AuthStaffRole
+
+export type StaffRoleInput =
+  | string
+  | readonly string[]
+  | AccessUser
+  | null
+  | undefined
 
 export type StaffPermission =
   | 'clinical:view'
@@ -19,38 +28,80 @@ export type StaffPermission =
   | 'lab:manage'
 
 const ROLE_PERMISSIONS: Record<StaffRole, readonly StaffPermission[]> = {
-  Doctor: ['clinical:view', 'patients:view', 'consent:review', 'queue:view'],
-  Nurse: ['patients:view', 'intake:manage', 'queue:view'],
-  Receptionist: ['patients:view', 'intake:manage', 'queue:view'],
-  LabTechnician: ['patients:view', 'lab:manage'],
-  Pharmacist: [],
-  FacilityAdmin: ['consent:review'],
-  Admin: ['consent:review'],
+  [ROLES.Doctor]: [
+    'clinical:view',
+    'patients:view',
+    'consent:review',
+    'queue:view',
+  ],
+  [ROLES.Nurse]: ['patients:view', 'intake:manage', 'queue:view'],
+  [ROLES.Receptionist]: ['patients:view', 'intake:manage', 'queue:view'],
+  [ROLES.LabTechnician]: ['patients:view', 'lab:manage'],
+  [ROLES.Pharmacist]: [],
+  [ROLES.FacilityAdmin]: ['consent:review'],
+  [ROLES.Admin]: ['consent:review'],
 }
 
-export function isStaffRole(value: string): value is StaffRole {
-  return STAFF_ROLES.includes(value as StaffRole)
+export type StaffSectionId = 'frontDesk' | 'doctor' | 'lab' | 'facilityAdmin'
+
+function rolesOf(input: StaffRoleInput): StaffRole[] {
+  let roles: Role[]
+  if (typeof input === 'string') {
+    roles = getUserRoles({ role: input })
+  } else if (Array.isArray(input)) {
+    roles = getUserRoles({ roles: input as readonly string[] })
+  } else {
+    roles = getUserRoles(input as AccessUser | null | undefined)
+  }
+
+  return roles.filter(
+    (role): role is StaffRole => isRole(role) && role !== ROLES.Patient,
+  )
+}
+
+export function isStaffRole(
+  value: string | null | undefined,
+): value is StaffRole {
+  return (
+    typeof value === 'string' &&
+    (STAFF_ROLES as readonly string[]).includes(value)
+  )
 }
 
 export function hasPermission(
-  role: string | null | undefined,
+  user: StaffRoleInput,
   permission: StaffPermission,
 ): boolean {
-  if (!role || !isStaffRole(role)) return false
-  return ROLE_PERMISSIONS[role].includes(permission)
+  return rolesOf(user).some((role) =>
+    ROLE_PERMISSIONS[role].includes(permission),
+  )
 }
 
-export function canManageConsent(role: string | null | undefined): boolean {
+export function canManageConsent(user: StaffRoleInput): boolean {
   return (
-    hasPermission(role, 'patients:view') ||
-    hasPermission(role, 'consent:review')
+    hasPermission(user, 'patients:view') ||
+    hasPermission(user, 'consent:review')
   )
 }
 
 export function staffHomePath(
-  role: string | null | undefined,
+  user: StaffRoleInput,
 ): '/' | '/clinical' | '/lab' {
-  if (hasPermission(role, 'clinical:view')) return '/clinical'
-  if (hasPermission(role, 'lab:manage')) return '/lab'
+  if (hasPermission(user, 'clinical:view')) return '/clinical'
+  if (hasPermission(user, 'lab:manage')) return '/lab'
   return '/'
+}
+
+export function staffMenuSections(user: StaffRoleInput): StaffSectionId[] {
+  const roles = rolesOf(user)
+  const sections: StaffSectionId[] = []
+
+  if (roles.includes(ROLES.Receptionist) || roles.includes(ROLES.Nurse)) {
+    sections.push('frontDesk')
+  }
+  if (roles.includes(ROLES.Doctor)) sections.push('doctor')
+  if (roles.includes(ROLES.LabTechnician)) sections.push('lab')
+  if (roles.includes(ROLES.FacilityAdmin)) sections.push('facilityAdmin')
+
+  return sections
 }

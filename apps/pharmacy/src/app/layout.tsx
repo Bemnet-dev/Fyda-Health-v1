@@ -1,7 +1,7 @@
 import {
   clearAuthSession,
   getSignOutReason,
-  hasPharmacyAdminAccess,
+  roleDisplayName,
   useAuthSession,
 } from '@fyda/auth'
 import { useTranslation } from '@fyda/i18n'
@@ -18,6 +18,7 @@ import { type ReactNode, useEffect } from 'react'
 import { PharmacyLanguageToggle } from '../components/shared/pharmacy-language-toggle'
 import { PharmacyNotifications } from '../components/shared/pharmacy-notifications'
 import { PHARMACY_HUB_SHELL_CLASS } from '../components/shared/pharmacy-hub-ui'
+import { isPharmacyFacilityAdmin } from '../lib/route-guards'
 
 export function PharmacyLayout({ children }: { children: ReactNode }) {
   const { t } = useTranslation()
@@ -35,6 +36,8 @@ export function PharmacyLayout({ children }: { children: ReactNode }) {
   }, [navigate, session])
 
   if (!session) return null
+
+  const facilityAdmin = isPharmacyFacilityAdmin(session)
 
   const navItems: AppShellNavItem[] = [
     {
@@ -79,7 +82,7 @@ export function PharmacyLayout({ children }: { children: ReactNode }) {
     },
   ]
 
-  if (hasPharmacyAdminAccess(session.role)) {
+  if (facilityAdmin) {
     navItems.push({
       title: t('pharmacy.nav.staff'),
       isActive: pathname === '/staff',
@@ -92,10 +95,9 @@ export function PharmacyLayout({ children }: { children: ReactNode }) {
     })
   }
 
-  const workspace =
-    session.role === 'PharmacyAdmin'
-      ? t('pharmacy.workspaceAdmin')
-      : t('pharmacy.workspace')
+  const workspace = facilityAdmin
+    ? t('pharmacy.workspaceAdmin')
+    : t('pharmacy.workspace')
 
   return (
     <AppShell
@@ -107,8 +109,14 @@ export function PharmacyLayout({ children }: { children: ReactNode }) {
       languageSwitcher={<PharmacyLanguageToggle />}
       homeHref="/"
       user={{
-        name: session.fullName ?? session.phoneNumber ?? session.role,
-        detail: `${session.role} · ${session.facilityName ?? t('pharmacy.signedIn')}`,
+        name:
+          session.fullName ??
+          session.phoneNumber ??
+          roleDisplayName(session.role) ??
+          'Signed in',
+        detail: `${session.roles.map(roleDisplayName).join(', ') || 'Unknown role'} · ${
+          session.facilityName ?? t('pharmacy.signedIn')
+        }`,
       }}
       onSignOut={() => clearAuthSession('manual')}
     >

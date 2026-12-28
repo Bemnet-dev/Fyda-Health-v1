@@ -77,9 +77,9 @@
       "verifying": "በማረጋገጥ ላይ",
       "cancel": "ተወው",
       "differentPhone": "ሌላ የስልክ ቁጥር ተጠቀም",
-      "demoLive": "የማሳያ ፋርማሲስት፦ {{phone}} · {{password}} · የማረጋገጫ ኮዱ በAPI ምዝግብ ማስታወሻ ውስጥ ይገኛል",
-      "demoSecondPharmacist": "ሁለተኛ ፋርማሲስት፦ {{phone}} · {{password}}",
-      "noAccessDemo": "የፋርማሲ ያልሆነ መለያ፦ {{phone}} · {{password}}",
+      "demoLive": "የማሳያ መለያ፦ {{phone}} · {{password}} · የማረጋገጫ ኮዱ በAPI ምዝግብ ማስታወሻ ውስጥ ይገኛል",
+      "demoSecondPharmacist": "ሁለተኛ የማሳያ መለያ፦ {{phone}} · {{password}}",
+      "noAccessDemo": "የማሳያ መለያ፦ {{phone}} · {{password}}",
       "needAccess": "መዳረሻ ይፈልጋሉ? የፋሲሊቲ አስተዳዳሪዎን ያግኙ።",
       "reason": {
         "required": "የፋርማሲ ስራ ቦታን ለመክፈት ይግቡ።",
@@ -293,6 +293,8 @@
       "title": "መዳረሻ ተከልክሏል",
       "description": "መለያዎ የፋርማሲ ስራ ቦታን የማግኘት መብት የለውም።",
       "signedInAs": "የገቡት እንደ {{name}} ({{role}})",
+      "staffAppHint": "መለያዎ የሆስፒታል ወይም ክሊኒክ ተቋምን ያስተዳድራል። ለመቀጠል የሰራተኛ መተግበሪያን ይክፈቱ።",
+      "openStaffApp": "ወደ ሰራተኛ መተግበሪያ ይሂዱ",
       "signOut": "ውጣ እና መለያ ቀይር"
     },
     "common": {
@@ -935,7 +937,7 @@
   "admin": {
     "console": "የፍዳ ሄልዝ ኮንሶል",
     "roles": {
-      "superAdmin": "ልዕለ አስተዳዳሪ"
+      "systemAdmin": "የስርዓት አስተዳዳሪ"
     },
     "nav": {
       "home": "መነሻ",
@@ -962,6 +964,20 @@
       "profile": "መገለጫ",
       "signOut": "ውጣ"
     }
+  },
+  "staffNav": {
+    "frontDesk": "የመቀበያ ጠረጴዛ",
+    "doctor": "ሐኪም",
+    "lab": "ላቦራቶሪ",
+    "facilityAdmin": "የተቋም አስተዳዳሪ"
+  },
+  "staffAccessDenied": {
+    "title": "መዳረሻ ተከልክሏል",
+    "description": "መለያዎ የሰራተኛ መተግበሪያን የመጠቀም መብት የለውም።",
+    "signedInAs": "የገቡት እንደ {{name}}",
+    "pharmacyHint": "መለያዎ የፋርማሲ ተቋምን ያስተዳድራል። ለመቀጠል የፋርማሲ መተግበሪያን ይክፈቱ።",
+    "openPharmacyApp": "ወደ ፋርማሲ መተግበሪያ ይሂዱ",
+    "signOut": "ውጣ እና መለያ ቀይር"
   },
   "deskDashboard": {
     "nav": "ዳሽቦርድ",

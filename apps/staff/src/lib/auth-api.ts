@@ -1,4 +1,4 @@
-import type { StaffSession } from './session'
+import type { AuthTokenResponse } from '@fyda/auth'
 
 export interface StaffLoginChallenge {
   challengeId: string
@@ -35,7 +35,7 @@ export function startStaffLogin(phoneNumber: string, password: string) {
 }
 
 export function verifyStaffCode(challengeId: string, code: string) {
-  return postJson<StaffSession>('/api/v1/auth/staff/mfa', {
+  return postJson<AuthTokenResponse>('/api/v1/auth/staff/mfa', {
     challengeId,
     code,
   })

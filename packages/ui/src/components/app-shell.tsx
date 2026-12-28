@@ -28,6 +28,12 @@ export interface AppShellNavItem {
   node: React.ReactNode
 }
 
+export interface AppShellNavSection {
+  id?: string
+  label: string
+  items: AppShellNavItem[]
+}
+
 export interface AppShellUser {
   name: string
   detail?: string
@@ -39,6 +45,7 @@ export interface AppShellProps {
   title?: string
   subtitle?: string
   navItems?: AppShellNavItem[]
+  navSections?: AppShellNavSection[]
   children: React.ReactNode
   topBarActions?: React.ReactNode
   languageSwitcher?: React.ReactNode
@@ -64,6 +71,7 @@ function AppShellInner({
   title,
   subtitle,
   navItems = [],
+  navSections,
   children,
   topBarActions,
   languageSwitcher,
@@ -104,25 +112,49 @@ function AppShellInner({
           </SidebarMenu>
         </SidebarHeader>
         <SidebarContent onClick={() => setOpenMobile(false)}>
-          <SidebarGroup>
-            <SidebarGroupLabel>{t("shell.navigation")}</SidebarGroupLabel>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                {navItems.map((item) => (
-                  <SidebarMenuItem key={item.title}>
-                    <SidebarMenuButton
-                      asChild
-                      isActive={item.isActive}
-                      tooltip={item.title}
-                      className={navItemClassName}
-                    >
-                      {item.node}
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                ))}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
+          {navSections && navSections.length > 0 ? (
+            navSections.map((section, sectionIndex) => (
+              <SidebarGroup key={section.id ?? `${section.label}-${sectionIndex}`}>
+                <SidebarGroupLabel>{section.label}</SidebarGroupLabel>
+                <SidebarGroupContent>
+                  <SidebarMenu>
+                    {section.items.map((item) => (
+                      <SidebarMenuItem key={item.title}>
+                        <SidebarMenuButton
+                          asChild
+                          isActive={item.isActive}
+                          tooltip={item.title}
+                          className={navItemClassName}
+                        >
+                          {item.node}
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
+                    ))}
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              </SidebarGroup>
+            ))
+          ) : (
+            <SidebarGroup>
+              <SidebarGroupLabel>{t("shell.navigation")}</SidebarGroupLabel>
+              <SidebarGroupContent>
+                <SidebarMenu>
+                  {navItems.map((item) => (
+                    <SidebarMenuItem key={item.title}>
+                      <SidebarMenuButton
+                        asChild
+                        isActive={item.isActive}
+                        tooltip={item.title}
+                        className={navItemClassName}
+                      >
+                        {item.node}
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  ))}
+                </SidebarMenu>
+              </SidebarGroupContent>
+            </SidebarGroup>
+          )}
         </SidebarContent>
         {user ? (
           <SidebarFooter>

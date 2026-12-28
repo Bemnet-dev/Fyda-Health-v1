@@ -26,9 +26,11 @@ function session(overrides: Partial<AuthSession> = {}): AuthSession {
     tokenType: 'Bearer',
     expiresAt: new Date(Date.now() + 60_000).toISOString(),
     role: 'Pharmacist',
+    facilityType: 'Hospital',
     facilityId: FACILITY_ID,
     facilityName: 'Fyda Health Central',
     ...overrides,
+    roles: overrides.roles ?? ['Pharmacist'],
   }
 }
 

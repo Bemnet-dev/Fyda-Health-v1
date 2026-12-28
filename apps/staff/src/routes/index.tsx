@@ -1,3 +1,4 @@
+import { roleDisplayName } from '@fyda/auth'
 import { useTranslation } from '@fyda/i18n'
 import { Button } from '@fyda/ui/components/button'
 import { createFileRoute, Link } from '@tanstack/react-router'
@@ -144,8 +145,8 @@ function HomePage() {
 
   if (!session) return null
 
-  const canOpenFrontDesk = hasPermission(session.role, 'intake:manage')
-  const canOpenPatients = canManageConsent(session.role)
+  const canOpenFrontDesk = hasPermission(session, 'intake:manage')
+  const canOpenPatients = canManageConsent(session)
   const stageCounts = PATIENT_STAGES.reduce<Record<PatientStage, number>>(
     (counts, stage) => {
       counts[stage] = patients.filter(
@@ -167,6 +168,8 @@ function HomePage() {
   const staffName =
     session.fullName ?? session.phoneNumber ?? t('deskDashboard.nav')
   const facilityName = session.facilityName ?? 'Fyda Health Central'
+  const roleLabel =
+    session.roles.map(roleDisplayName).join(', ') || 'Unknown role'
   const dateLabel = new Intl.DateTimeFormat(
     i18n.language === 'am' ? 'am-ET' : 'en-GB',
     { weekday: 'long', day: 'numeric', month: 'long' },
@@ -253,7 +256,7 @@ function HomePage() {
                 {staffName}
               </span>
               <span className="rounded-full bg-[#E6F5FF] px-1.5 py-px text-[10px] font-semibold text-[#0077CC]">
-                {session.role}
+                {roleLabel}
               </span>
             </div>
             <div className="truncate text-xs text-slate-400">
@@ -595,7 +598,7 @@ function HomePage() {
                   {staffName}
                 </p>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  {session.role} ·{' '}
+                  {roleLabel} ·{' '}
                   {t('deskDashboard.session.expires', { time: expiresAt })}
                 </p>
                 {error ? (

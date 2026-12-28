@@ -1,10 +1,10 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { requirePharmacyAdmin } from '../lib/route-guards'
+import { requirePharmacyFacilityAdmin } from '../lib/route-guards'
 import { StaffPage } from '../pages/staff-page'
 
 export const Route = createFileRoute('/staff')({
   beforeLoad: () => {
-    requirePharmacyAdmin()
+    requirePharmacyFacilityAdmin()
   },
   component: StaffPage,
 })

@@ -1,6 +1,7 @@
 import {
+  GENERIC_LOGIN_ERROR,
+  canAccessApp,
   loginWithPassword,
-  resolvePharmacyAccess,
   saveAuthSession,
   submitLoginCode,
 } from '@fyda/auth'
@@ -77,7 +78,7 @@ export function LoginPage({ reason }: { reason?: LoginReason }) {
     event.preventDefault()
     setError(null)
     if (!phoneNumber.trim() || !password) {
-      setError(t('pharmacy.login.errors.missingFields'))
+      setError(GENERIC_LOGIN_ERROR)
       return
     }
 
@@ -87,12 +88,8 @@ export function LoginPage({ reason }: { reason?: LoginReason }) {
       setChallengeId(challenge.challengeId)
       setCode('')
       setStep('code')
-    } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : t('pharmacy.login.errors.signInFailed'),
-      )
+    } catch {
+      setError(GENERIC_LOGIN_ERROR)
     } finally {
       setBusy(null)
     }
@@ -103,10 +100,11 @@ export function LoginPage({ reason }: { reason?: LoginReason }) {
     setError(null)
     if (!challengeId) {
       resetFlow()
+      setError(GENERIC_LOGIN_ERROR)
       return
     }
     if (!/^\d{6}$/.test(code)) {
-      setError(t('pharmacy.login.errors.invalidCode'))
+      setError(GENERIC_LOGIN_ERROR)
       return
     }
 
@@ -117,18 +115,14 @@ export function LoginPage({ reason }: { reason?: LoginReason }) {
         next.facilityName ??
         DEMO_FACILITIES.find((facility) => facility.id === next.facilityId)
           ?.name
-      saveAuthSession({ ...next, facilityName })
-      if (resolvePharmacyAccess(next.role) === 'allow') {
+      const session = saveAuthSession({ ...next, facilityName })
+      if (canAccessApp('pharmacy', session)) {
         await navigate({ to: '/' })
       } else {
         await navigate({ to: '/access-denied' })
       }
-    } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : t('pharmacy.login.errors.verifyFailed'),
-      )
+    } catch {
+      setError(GENERIC_LOGIN_ERROR)
     } finally {
       setBusy(null)
     }

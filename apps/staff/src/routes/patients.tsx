@@ -10,7 +10,7 @@ import { CheckCircle2, Clock, Search, XCircle } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 import { searchDemoPatients } from '../lib/demo-patients'
 import { canManageConsent } from '../lib/roles'
-import { getStaffSession } from '../lib/session'
+import { requireStaffAccess } from '../lib/staff-route'
 
 type SearchReason = 'approved' | 'declined' | 'expired' | 'cancelled'
 
@@ -53,12 +53,9 @@ export const Route = createFileRoute('/patients')({
       : {}
   },
   beforeLoad: () => {
-    const session = getStaffSession()
-    if (!session) {
-      throw redirect({ to: '/login', search: { reason: 'required' } })
-    }
-    if (!canManageConsent(session.role)) {
-      throw redirect({ to: '/forbidden' })
+    const session = requireStaffAccess()
+    if (!canManageConsent(session)) {
+      throw redirect({ to: '/access-denied' })
     }
   },
   component: PatientsPage,

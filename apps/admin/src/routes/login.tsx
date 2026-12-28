@@ -1,6 +1,6 @@
 import {
-  AuthRequestError,
-  canAccessAdmin,
+  GENERIC_LOGIN_ERROR,
+  canAccessApp,
   loginWithPassword,
   saveAuthSession,
   submitLoginCode,
@@ -87,7 +87,7 @@ function LoginPage() {
     event.preventDefault()
     setError(null)
     if (!phoneNumber.trim() || !password) {
-      setError('Enter your phone number and password.')
+      setError(GENERIC_LOGIN_ERROR)
       return
     }
 
@@ -97,14 +97,8 @@ function LoginPage() {
       setChallengeId(challenge.challengeId)
       setCode('')
       setStep('code')
-    } catch (cause) {
-      setError(
-        cause instanceof AuthRequestError && cause.status === 401
-          ? 'The phone number or password is incorrect.'
-          : cause instanceof Error
-            ? cause.message
-            : 'Sign-in failed. Try again.',
-      )
+    } catch {
+      setError(GENERIC_LOGIN_ERROR)
     } finally {
       setBusy(null)
     }
@@ -115,35 +109,24 @@ function LoginPage() {
     setError(null)
     if (!challengeId) {
       setStep('credentials')
+      setError(GENERIC_LOGIN_ERROR)
       return
     }
     if (!/^\d{6}$/.test(code)) {
-      setError('Enter the 6-digit verification code.')
+      setError(GENERIC_LOGIN_ERROR)
       return
     }
 
     setBusy('code')
     try {
       const next = await submitLoginCode(challengeId, code)
-      if (!canAccessAdmin(next.role)) {
-        setStep('credentials')
-        setChallengeId(null)
-        setCode('')
-        setPassword('')
-        setError('This account does not have super admin access.')
-        return
-      }
-      saveAuthSession(next)
-      await navigate({ to: '/', replace: true })
-    } catch (cause) {
-      setError(
-        cause instanceof AuthRequestError &&
-          [400, 401, 410].includes(cause.status)
-          ? 'The verification code is incorrect or has expired.'
-          : cause instanceof Error
-            ? cause.message
-            : 'Verification failed. Try again.',
-      )
+      const session = saveAuthSession(next)
+      await navigate({
+        to: canAccessApp('admin', session) ? '/' : '/access-denied',
+        replace: true,
+      })
+    } catch {
+      setError(GENERIC_LOGIN_ERROR)
     } finally {
       setBusy(null)
     }
@@ -153,7 +136,7 @@ function LoginPage() {
   const reasonMessage = reason ? reasonMessages[reason] : undefined
 
   return (
-    <LoginShell footerText="Protected super admin console">
+    <LoginShell footerText="Protected system administrator console">
       <CardHeader className="space-y-4 p-6 sm:p-8 sm:pb-6">
         <LoginBrand />
         <LoginHeading

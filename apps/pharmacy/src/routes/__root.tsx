@@ -1,4 +1,10 @@
-import { canAccessPharmacy, restoreAuthSession } from '@fyda/auth'
+import {
+  canAccessApp,
+  clearAuthSession,
+  getAuthSession,
+  isSessionExpired,
+  restoreAuthSession,
+} from '@fyda/auth'
 import { PageSkeleton } from '@fyda/ui/components/loading-states'
 import {
   createRootRoute,
@@ -31,28 +37,49 @@ export const Route = createRootRoute({
   beforeLoad: async ({ location }) => {
     const pathname = location.pathname
 
-    if (isPublicPath(pathname)) {
+    if (pathname === '/login') {
+      const existing = getAuthSession()
+      if (existing && isSessionExpired(existing)) {
+        clearAuthSession('expired')
+        return
+      }
       const session = await restoreAuthSession()
-
-      if (pathname === '/login' && session) {
-        if (canAccessPharmacy(session.role)) {
+      if (session) {
+        if (canAccessApp('pharmacy', session)) {
           throw redirect({ to: '/' })
         }
         throw redirect({ to: '/access-denied' })
       }
+      return
+    }
 
-      if (pathname === '/access-denied' && !session) {
+    if (pathname === '/access-denied') {
+      const existing = getAuthSession()
+      if (existing && isSessionExpired(existing)) {
+        clearAuthSession('expired')
+        throw redirect({ to: '/login', search: { reason: 'expired' } })
+      }
+      const session = await restoreAuthSession()
+      if (!session) {
         throw redirect({ to: '/login', search: { reason: 'required' } })
       }
-
+      if (canAccessApp('pharmacy', session)) {
+        throw redirect({ to: '/' })
+      }
       return
+    }
+
+    const existing = getAuthSession()
+    if (existing && isSessionExpired(existing)) {
+      clearAuthSession('expired')
+      throw redirect({ to: '/login', search: { reason: 'expired' } })
     }
 
     const session = await restoreAuthSession()
     if (!session) {
       throw redirect({ to: '/login', search: { reason: 'required' } })
     }
-    if (!canAccessPharmacy(session.role)) {
+    if (!canAccessApp('pharmacy', session)) {
       throw redirect({ to: '/access-denied' })
     }
   },

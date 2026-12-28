@@ -13,11 +13,7 @@ export interface StoredConsentApproval {
   expiresAt: string
 }
 
-const APPROVAL_PREFIX = 'fyda.consent.approval.'
-
-function approvalKey(requestId: string) {
-  return `${APPROVAL_PREFIX}${requestId}`
-}
+const approvals = new Map<string, StoredConsentApproval>()
 
 export function saveConsentApproval(
   requestId: string,
@@ -35,35 +31,24 @@ export function saveConsentApproval(
     expiresAt: prompt.expiresAt,
   }
 
-  sessionStorage.setItem(approvalKey(requestId), JSON.stringify(approval))
+  approvals.set(requestId, approval)
   return approval
 }
 
 export function readConsentApproval(
   requestId: string,
 ): StoredConsentApproval | null {
-  const raw = sessionStorage.getItem(approvalKey(requestId))
-  if (!raw) return null
+  return approvals.get(requestId) ?? null
+}
 
-  try {
-    const value = JSON.parse(raw) as Partial<StoredConsentApproval>
-    if (
-      value.requestId !== requestId ||
-      typeof value.approvalToken !== 'string' ||
-      typeof value.patientName !== 'string' ||
-      typeof value.facilityId !== 'string' ||
-      typeof value.scope !== 'string' ||
-      typeof value.expiresAt !== 'string'
-    ) {
-      return null
-    }
-
-    return value as StoredConsentApproval
-  } catch {
-    return null
-  }
+export function listConsentApprovals(): StoredConsentApproval[] {
+  return Array.from(approvals.values())
 }
 
 export function clearConsentApproval(requestId: string) {
-  sessionStorage.removeItem(approvalKey(requestId))
+  approvals.delete(requestId)
+}
+
+export function clearAllConsentApprovals() {
+  approvals.clear()
 }

@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@fyda/api-client": "workspace:*",
+    "@fyda/auth": "workspace:*",
     "@fyda/i18n": "workspace:*",
     "@fyda/ui": "workspace:*",
     "@tailwindcss/vite": "^4.3.5",

@@ -1,6 +1,9 @@
 import type { components } from '@fyda/api-client'
 import { afterEach, describe, expect, it } from 'vitest'
-import { saveConsentApproval } from './consent-flow'
+import {
+  clearAllConsentApprovals,
+  saveConsentApproval,
+} from './consent-flow'
 import {
   clearMatchingConsentApprovals,
   findVerifiedConsentApproval,
@@ -19,6 +22,8 @@ function prompt(
     approvalToken: 'approval-token',
     patientName: 'Almaz Bekele',
     facilityId,
+    facilityName: 'Fyda Health Central',
+    facilityType: 'Hospital',
     scope: 'FullHistory',
     purpose: 'Continuity of care',
     expiresAt: '2026-01-01T10:05:00.000Z',
@@ -27,7 +32,7 @@ function prompt(
 }
 
 describe('verified consent approval lookup', () => {
-  afterEach(() => sessionStorage.clear())
+  afterEach(() => clearAllConsentApprovals())
 
   it('returns an unexpired approval matching facility and normalized name', () => {
     saveConsentApproval('request-1', prompt())

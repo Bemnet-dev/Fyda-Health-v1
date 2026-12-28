@@ -342,6 +342,9 @@ importers:
 
   apps/portal:
     dependencies:
+      '@fyda/auth':
+        specifier: workspace:*
+        version: link:../../packages/auth
       '@fyda/i18n':
         specifier: workspace:*
         version: link:../../packages/i18n
@@ -418,6 +421,9 @@ importers:
       '@fyda/api-client':
         specifier: workspace:*
         version: link:../../packages/api-client
+      '@fyda/auth':
+        specifier: workspace:*
+        version: link:../../packages/auth
       '@fyda/i18n':
         specifier: workspace:*
         version: link:../../packages/i18n

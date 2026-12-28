@@ -1,7 +1,9 @@
 import {
-  canAccessAdmin,
+  canAccessApp,
   clearAuthSession,
+  getAuthSession,
   getSignOutReason,
+  isSessionExpired,
   restoreAuthSession,
   useAuthSession,
 } from '@fyda/auth'
@@ -54,6 +56,10 @@ function isPublicPath(pathname: string) {
   return pathname === '/login'
 }
 
+function isAuthPage(pathname: string) {
+  return pathname === '/login' || pathname === '/access-denied'
+}
+
 function RootLayout() {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -63,7 +69,7 @@ function RootLayout() {
   const pendingApprovals = pendingCount(approvals)
 
   useEffect(() => {
-    if (isPublicPath(pathname) || session) return
+    if (isAuthPage(pathname) || session) return
     void navigate({
       to: '/login',
       search: { reason: getSignOutReason() },
@@ -90,42 +96,49 @@ function RootLayout() {
     (pathname.startsWith('/approvals/') ? 'approvals' : undefined)
   const title = pageKey ? t(`admin.nav.${pageKey}`) : t('admin.console')
 
-  if (isPublicPath(pathname)) return <Outlet />
+  if (isAuthPage(pathname)) return <Outlet />
 
   if (!session) return <PageSkeleton />
+
+  const canViewAdminNavigation = canAccessApp('admin', session)
 
   return (
     <AppShell
       appName="Fyda Health"
-      appTagline={t('admin.roles.superAdmin')}
+      appTagline={t('admin.roles.systemAdmin')}
       title={title}
       subtitle={t('admin.topbar.consoleSubtitle')}
       navItemClassName="h-10 rounded-xl px-3 text-[13px] text-[#48657C] hover:bg-[#EEF8FF] hover:text-[#0077CC] data-[active=true]:bg-[#0099FF] data-[active=true]:font-semibold data-[active=true]:text-[#052337] data-[active=true]:shadow-sm data-[active=true]:hover:bg-[#0099FF] data-[active=true]:hover:text-[#052337]"
       topBarActions={<AdminTopbar />}
       languageSwitcher={<span className="hidden" />}
-      navItems={nav.map((item) => {
-        const Icon = item.icon
-        const active =
-          pathname === item.to || (item.to !== '/' && pathname.startsWith(`${item.to}/`))
-        return {
-          title: t(`admin.nav.${item.key}`),
-          isActive: active,
-          node: (
-            <Link to={item.to}>
-              <Icon aria-hidden="true" />
-              <span>{t(`admin.nav.${item.key}`)}</span>
-              {'badge' in item && item.badge > 0 ? (
-                <span className="group-data-[collapsible=icon]:hidden ml-auto grid min-w-6 place-items-center rounded-full bg-[#E4F0F8] px-1.5 py-0.5 text-[11px] font-bold text-[#0077CC]">
-                  <span aria-hidden="true">{item.badge}</span>
-                  <span className="sr-only">
-                    {item.badge} {t('admin.topbar.pendingApprovals')}
-                  </span>
-                </span>
-              ) : null}
-            </Link>
-          ),
-        }
-      })}
+      navItems={
+        canViewAdminNavigation
+          ? nav.map((item) => {
+              const Icon = item.icon
+              const active =
+                pathname === item.to ||
+                (item.to !== '/' && pathname.startsWith(`${item.to}/`))
+              return {
+                title: t(`admin.nav.${item.key}`),
+                isActive: active,
+                node: (
+                  <Link to={item.to}>
+                    <Icon aria-hidden="true" />
+                    <span>{t(`admin.nav.${item.key}`)}</span>
+                    {'badge' in item && item.badge > 0 ? (
+                      <span className="group-data-[collapsible=icon]:hidden ml-auto grid min-w-6 place-items-center rounded-full bg-[#E4F0F8] px-1.5 py-0.5 text-[11px] font-bold text-[#0077CC]">
+                        <span aria-hidden="true">{item.badge}</span>
+                        <span className="sr-only">
+                          {item.badge} {t('admin.topbar.pendingApprovals')}
+                        </span>
+                      </span>
+                    ) : null}
+                  </Link>
+                ),
+              }
+            })
+          : []
+      }
     >
       <Outlet />
     </AppShell>
@@ -136,24 +149,52 @@ export const Route = createRootRoute({
   beforeLoad: async ({ location }) => {
     const pathname = location.pathname
 
-    if (isPublicPath(pathname)) {
-      const session = await restoreAuthSession()
-      if (session && canAccessAdmin(session.role)) {
-        throw redirect({ to: '/' })
+    if (pathname === '/login') {
+      const existing = getAuthSession()
+      if (existing && isSessionExpired(existing)) {
+        clearAuthSession('expired')
+        return
       }
+      const session = await restoreAuthSession()
       if (session) {
-        clearAuthSession('required')
+        if (canAccessApp('admin', session)) {
+          throw redirect({ to: '/' })
+        }
+        throw redirect({ to: '/access-denied' })
       }
       return
+    }
+
+    if (pathname === '/access-denied') {
+      const existing = getAuthSession()
+      if (existing && isSessionExpired(existing)) {
+        clearAuthSession('expired')
+        throw redirect({ to: '/login', search: { reason: 'expired' } })
+      }
+      const session = await restoreAuthSession()
+      if (!session) {
+        throw redirect({ to: '/login', search: { reason: 'required' } })
+      }
+      if (canAccessApp('admin', session)) {
+        throw redirect({ to: '/' })
+      }
+      return
+    }
+
+    if (isPublicPath(pathname)) return
+
+    const existing = getAuthSession()
+    if (existing && isSessionExpired(existing)) {
+      clearAuthSession('expired')
+      throw redirect({ to: '/login', search: { reason: 'expired' } })
     }
 
     const session = await restoreAuthSession()
     if (!session) {
       throw redirect({ to: '/login', search: { reason: 'required' } })
     }
-    if (!canAccessAdmin(session.role)) {
-      clearAuthSession('required')
-      throw redirect({ to: '/login', search: { reason: 'required' } })
+    if (!canAccessApp('admin', session)) {
+      throw redirect({ to: '/access-denied' })
     }
   },
   component: RootLayout,
