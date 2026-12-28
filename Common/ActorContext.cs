@@ -24,12 +24,35 @@ public sealed record ActorContext(string ActorId, string Role, string FacilityId
 {
     public static readonly ActorContext Legacy = new("", "", "", ConsentState.Unknown, null);
 
+    /// <summary>All normalized roles carried by the caller at the selected facility.</summary>
+    public IReadOnlyList<string> Roles { get; init; } = [];
+
+    public IReadOnlyList<string> NormalizedRoles
+    {
+        get
+        {
+            var source = Roles.Count > 0
+                ? Roles
+                : (Role ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var normalized = new List<string>();
+            foreach (var role in source)
+            {
+                var value = NormalizeRole(role);
+                if (value.Length > 0 && !normalized.Contains(value, StringComparer.Ordinal))
+                    normalized.Add(value);
+            }
+            return normalized;
+        }
+    }
+
     public bool HasIdentityInfo => !string.IsNullOrWhiteSpace(ActorId) || !string.IsNullOrWhiteSpace(Role)
-        || !string.IsNullOrWhiteSpace(FacilityId) || Consent != ConsentState.Unknown || OtpVerified.HasValue;
+        || Roles.Count > 0 || !string.IsNullOrWhiteSpace(FacilityId)
+        || Consent != ConsentState.Unknown || OtpVerified.HasValue;
 
-    public string NormalizedRole => NormalizeRole(Role);
+    public string NormalizedRole => NormalizedRoles.FirstOrDefault() ?? "";
 
-    public bool IsRole(params string[] roles) => roles.Any(role => NormalizedRole == NormalizeRole(role));
+    public bool IsRole(params string[] roles) =>
+        roles.Any(role => NormalizedRoles.Contains(NormalizeRole(role), StringComparer.Ordinal));
 
     public static string NormalizeRole(string? role)
     {
@@ -59,11 +82,23 @@ public sealed record ActorContext(string ActorId, string Role, string FacilityId
         var actorId = Claim("sub", System.Security.Claims.ClaimTypes.NameIdentifier)
             ?? Header("X-Actor-Id", "X-User-Id", "X-Staff-Id", "X-Doctor-Id", "X-Nurse-Id", "X-Technician-Id")
             ?? bodyIds.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? "";
-        var role = Claim(System.Security.Claims.ClaimTypes.Role, "role")
-            ?? Header("X-Role", "X-Roles") ?? "";
-        // X-Role may carry a comma-separated list; keep the first recognised clinical role.
-        if (role.Contains(','))
-            role = role.Split(',').Select(NormalizeRole).FirstOrDefault(r => r.Length > 0) ?? role;
+        var roleValues = http.User.FindAll(System.Security.Claims.ClaimTypes.Role)
+            .Concat(http.User.FindAll("role"))
+            .Select(claim => claim.Value)
+            .ToList();
+        if (roleValues.Count == 0)
+        {
+            var header = Header("X-Role", "X-Roles");
+            if (!string.IsNullOrWhiteSpace(header))
+                roleValues.Add(header);
+        }
+        var roles = roleValues
+            .SelectMany(value => value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .Select(NormalizeRole)
+            .Where(value => value.Length > 0)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        var role = roles.FirstOrDefault() ?? "";
         var facilityId = Claim("facility_id", "facilityId", "facility")
             ?? Header("X-Facility-Id", "X-Facility") ?? "";
 
@@ -78,7 +113,10 @@ public sealed record ActorContext(string ActorId, string Role, string FacilityId
         var otpRaw = Header("X-Otp-Verified", "X-OTP-Verified");
         bool? otp = otpRaw is null ? null : ParseBool(otpRaw);
 
-        return new ActorContext(actorId.Trim(), role.Trim(), facilityId.Trim(), consent, otp);
+        return new ActorContext(actorId.Trim(), role.Trim(), facilityId.Trim(), consent, otp)
+        {
+            Roles = roles
+        };
     }
 
     public static bool? ParseBool(string? value) => value?.Trim().ToLowerInvariant() switch

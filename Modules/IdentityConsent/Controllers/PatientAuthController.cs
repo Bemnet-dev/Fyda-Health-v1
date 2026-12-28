@@ -83,7 +83,8 @@ public sealed class PatientAuthController(
             AccessToken = token.AccessToken,
             TokenType = "Bearer",
             ExpiresAt = token.ExpiresAt,
-            Role = Shared.Authorization.AuthorizationRoles.Patient
+            Role = Shared.Authorization.AuthorizationRoles.Patient,
+            Roles = [Shared.Authorization.AuthorizationRoles.Patient]
         });
     }
 }

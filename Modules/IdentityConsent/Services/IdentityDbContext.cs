@@ -32,10 +32,13 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options) : Db
             entity.ToTable("staff_users", table =>
             {
                 table.HasCheckConstraint("ck_staff_users_normalized_phone_digits", "normalized_phone ~ '^[0-9]{7,}$'");
-                table.HasCheckConstraint("ck_staff_users_role_not_blank", "btrim(role) <> ''");
+                table.HasCheckConstraint(
+                    "ck_staff_users_roles_valid",
+                    "cardinality(roles) > 0 AND array_position(roles, NULL) IS NULL AND roles <@ ARRAY['Receptionist','Doctor','Nurse','LabTechnician','Pharmacist','FacilityAdmin','Admin']::text[]");
             });
             entity.HasKey(u => u.Id).HasName("pk_staff_users");
             entity.Property(u => u.NormalizedPhone).IsRequired();
+            entity.Property(u => u.Roles).IsRequired().HasColumnType("text[]");
             entity.HasIndex(u => u.NormalizedPhone)
                 .IsUnique()
                 .HasDatabaseName("ux_staff_users_normalized_phone");
@@ -141,10 +144,11 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options) : Db
             {
                 table.HasCheckConstraint("ck_staff_refresh_tokens_token_hash_not_blank", "btrim(token_hash) <> ''");
                 table.HasCheckConstraint("ck_staff_refresh_tokens_expires_after_created", "expires_at > created_at");
+                table.HasCheckConstraint("ck_staff_refresh_tokens_roles_snapshot_valid", "cardinality(roles_snapshot) > 0");
             });
             entity.HasKey(t => t.Id).HasName("pk_staff_refresh_tokens");
             entity.Property(t => t.TokenHash).IsRequired();
-            entity.Property(t => t.RoleSnapshot).IsRequired();
+            entity.Property(t => t.RolesSnapshot).IsRequired().HasColumnType("text[]");
             entity.HasIndex(t => t.TokenHash)
                 .IsUnique()
                 .HasDatabaseName("ux_staff_refresh_tokens_token_hash");

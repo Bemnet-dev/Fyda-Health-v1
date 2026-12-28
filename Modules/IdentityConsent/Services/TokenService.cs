@@ -52,15 +52,27 @@ public sealed class TokenService(
     private static IEnumerable<Claim> StaffClaims(
         StaffUser user,
         string facilityName,
-        string facilityType) =>
-    [
-        new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
-        new Claim(JwtRegisteredClaimNames.Name, user.FullName),
-        new Claim("role", user.Role),
-        new Claim("facility_id", user.FacilityId.ToString()),
-        new Claim("facility_name", facilityName),
-        new Claim("facility_type", facilityType)
-    ];
+        string facilityType)
+    {
+        var claims = new List<Claim>
+        {
+            new(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
+            new(JwtRegisteredClaimNames.Name, user.FullName),
+            new("facility_id", user.FacilityId.ToString()),
+            new("facility_name", facilityName),
+            new("facility_type", facilityType)
+        };
+
+        // Emit one role claim per role so JwtBearer's RoleClaimType sees every role and
+        // RequireRole policies pass when any facility role matches. Infrastructural
+        // multiple claims become a JSON array in the access token.
+        foreach (var role in Shared.Authorization.AuthorizationRoles.NormalizeStaffRoles(user.Roles))
+        {
+            claims.Add(new Claim("role", role));
+        }
+
+        return claims;
+    }
 
     private IssuedToken CreateToken(IEnumerable<Claim> claims, DateTimeOffset now, TimeSpan lifetime)
     {

@@ -27,4 +27,29 @@ public static class AuthorizationRoles
         FacilityAdmin,
         Admin
     ];
+
+    public static bool IsStaffRole(string? role) =>
+        role is not null && Staff.Contains(role, StringComparer.Ordinal);
+
+    /// <summary>
+    /// Returns only the canonical staff roles in the canonical order. Patient and unknown
+    /// roles are never included in staff token/session snapshots.
+    /// </summary>
+    public static string[] NormalizeStaffRoles(IEnumerable<string>? roles)
+    {
+        if (roles is null)
+        {
+            return [];
+        }
+
+        var present = roles
+            .Where(role => !string.IsNullOrWhiteSpace(role))
+            .Select(role => role.Trim())
+            .Where(IsStaffRole)
+            .ToHashSet(StringComparer.Ordinal);
+        return Staff.Where(present.Contains).ToArray();
+    }
+
+    public static string FormatRoleSnapshot(IEnumerable<string>? roles) =>
+        string.Join(',', NormalizeStaffRoles(roles));
 }

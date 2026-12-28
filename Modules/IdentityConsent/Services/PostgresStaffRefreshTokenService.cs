@@ -26,7 +26,7 @@ public sealed class PostgresStaffRefreshTokenService(
 
     public async Task<IssuedRefreshToken> IssueAsync(
         Guid staffId,
-        string roleSnapshot,
+        IReadOnlyList<string> rolesSnapshot,
         Guid facilityIdSnapshot,
         string facilityNameSnapshot,
         string facilityTypeSnapshot,
@@ -36,7 +36,7 @@ public sealed class PostgresStaffRefreshTokenService(
         var issued = CreateToken(
             staffId,
             Guid.NewGuid(),
-            roleSnapshot,
+            rolesSnapshot,
             facilityIdSnapshot,
             facilityNameSnapshot,
             facilityTypeSnapshot,
@@ -77,7 +77,7 @@ public sealed class PostgresStaffRefreshTokenService(
                     StaffRefreshRotationStatus.Success,
                     existing.StaffUserId,
                     replacement,
-                    existing.RoleSnapshot,
+                    existing.RolesSnapshot,
                     existing.FacilityIdSnapshot,
                     IsGraceReplay: true,
                     existing.FacilityNameSnapshot,
@@ -90,7 +90,7 @@ public sealed class PostgresStaffRefreshTokenService(
                 StaffRefreshRotationStatus.Reused,
                 existing.StaffUserId,
                 null,
-                existing.RoleSnapshot,
+                existing.RolesSnapshot,
                 existing.FacilityIdSnapshot,
                 FacilityNameSnapshot: existing.FacilityNameSnapshot,
                 FacilityTypeSnapshot: existing.FacilityTypeSnapshot);
@@ -102,7 +102,7 @@ public sealed class PostgresStaffRefreshTokenService(
                 StaffRefreshRotationStatus.Invalid,
                 existing.StaffUserId,
                 null,
-                existing.RoleSnapshot,
+                existing.RolesSnapshot,
                 existing.FacilityIdSnapshot,
                 FacilityNameSnapshot: existing.FacilityNameSnapshot,
                 FacilityTypeSnapshot: existing.FacilityTypeSnapshot);
@@ -117,7 +117,7 @@ public sealed class PostgresStaffRefreshTokenService(
                 StaffRefreshRotationStatus.Expired,
                 existing.StaffUserId,
                 null,
-                existing.RoleSnapshot,
+                existing.RolesSnapshot,
                 existing.FacilityIdSnapshot,
                 FacilityNameSnapshot: existing.FacilityNameSnapshot,
                 FacilityTypeSnapshot: existing.FacilityTypeSnapshot);
@@ -126,7 +126,7 @@ public sealed class PostgresStaffRefreshTokenService(
         var replacementToken = CreateToken(
             existing.StaffUserId,
             existing.FamilyId,
-            existing.RoleSnapshot,
+            existing.RolesSnapshot,
             existing.FacilityIdSnapshot,
             existing.FacilityNameSnapshot,
             existing.FacilityTypeSnapshot,
@@ -144,7 +144,7 @@ public sealed class PostgresStaffRefreshTokenService(
                 replacementToken.RawToken,
                 replacementToken.Entity.ExpiresAt,
                 replacementToken.Entity.CreatedAt),
-            existing.RoleSnapshot,
+            existing.RolesSnapshot,
             existing.FacilityIdSnapshot,
             FacilityNameSnapshot: existing.FacilityNameSnapshot,
             FacilityTypeSnapshot: existing.FacilityTypeSnapshot);
@@ -173,7 +173,7 @@ public sealed class PostgresStaffRefreshTokenService(
         await transaction.CommitAsync(cancellationToken);
         return new RevokedRefreshSession(
             existing.StaffUserId,
-            existing.RoleSnapshot,
+            existing.RolesSnapshot,
             existing.FacilityIdSnapshot);
     }
 
@@ -256,7 +256,7 @@ public sealed class PostgresStaffRefreshTokenService(
     private (StaffRefreshToken Entity, string RawToken) CreateToken(
         Guid staffId,
         Guid familyId,
-        string roleSnapshot,
+        IReadOnlyList<string> rolesSnapshot,
         Guid facilityIdSnapshot,
         string facilityNameSnapshot,
         string facilityTypeSnapshot,
@@ -270,7 +270,7 @@ public sealed class PostgresStaffRefreshTokenService(
             StaffUserId = staffId,
             FamilyId = familyId,
             TokenHash = HashToken(rawToken),
-            RoleSnapshot = roleSnapshot,
+            RolesSnapshot = rolesSnapshot.ToList(),
             FacilityIdSnapshot = facilityIdSnapshot,
             FacilityNameSnapshot = facilityNameSnapshot,
             FacilityTypeSnapshot = facilityTypeSnapshot,

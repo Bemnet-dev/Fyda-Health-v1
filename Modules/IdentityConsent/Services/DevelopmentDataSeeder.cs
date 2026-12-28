@@ -38,22 +38,22 @@ public sealed class DevelopmentDataSeeder(
             "pharmacy@fydahealth.local",
             cancellationToken);
 
-        var staff = new (string FullName, string Phone, string Role, Guid FacilityId)[]
+        var staff = new (string FullName, string Phone, string[] Roles, Guid FacilityId)[]
         {
-            ("Dr. Selam Tesfaye", "0911000001", Shared.Authorization.AuthorizationRoles.Doctor, FacilityId),
-            ("Nurse Hana Girma", "0911000002", Shared.Authorization.AuthorizationRoles.Nurse, FacilityId),
-            ("Lab Tech Yonas Alemu", "0911000003", Shared.Authorization.AuthorizationRoles.LabTechnician, FacilityId),
-            ("Pharmacist Meron Bekele", "0911000004", Shared.Authorization.AuthorizationRoles.Pharmacist, FacilityId),
-            ("Pharmacist Rahel Tadesse", "0911000007", Shared.Authorization.AuthorizationRoles.Pharmacist, FacilityId),
-            ("Admin Dawit Haile", "0911000005", Shared.Authorization.AuthorizationRoles.FacilityAdmin, FacilityId),
-            ("Super Admin", "0911000006", Shared.Authorization.AuthorizationRoles.Admin, FacilityId),
-            ("Receptionist Selamawit Kassa", "0911000008", Shared.Authorization.AuthorizationRoles.Receptionist, FacilityId),
-            ("Pharmacy Admin Liya Bekele", "0911000009", Shared.Authorization.AuthorizationRoles.FacilityAdmin, PharmacyFacilityId)
+            ("Dr. Selam Tesfaye", "0911000001", [Shared.Authorization.AuthorizationRoles.Doctor], FacilityId),
+            ("Nurse Hana Girma", "0911000002", [Shared.Authorization.AuthorizationRoles.Nurse], FacilityId),
+            ("Lab Tech Yonas Alemu", "0911000003", [Shared.Authorization.AuthorizationRoles.LabTechnician], FacilityId),
+            ("Pharmacist Meron Bekele", "0911000004", [Shared.Authorization.AuthorizationRoles.Pharmacist], FacilityId),
+            ("Pharmacist Rahel Tadesse", "0911000007", [Shared.Authorization.AuthorizationRoles.Pharmacist], FacilityId),
+            ("Admin Dawit Haile", "0911000005", [Shared.Authorization.AuthorizationRoles.FacilityAdmin], FacilityId),
+            ("Super Admin", "0911000006", [Shared.Authorization.AuthorizationRoles.Admin], FacilityId),
+            ("Receptionist Selamawit Kassa", "0911000008", [Shared.Authorization.AuthorizationRoles.Receptionist], FacilityId),
+            ("Pharmacy Admin Liya Bekele", "0911000009", [Shared.Authorization.AuthorizationRoles.FacilityAdmin], PharmacyFacilityId)
         };
 
         // Seed missing rows individually so a partially seeded database converges
         // without duplicating staff accounts on restart.
-        var missingStaff = new List<(string FullName, string Phone, string Role, Guid FacilityId)>();
+        var missingStaff = new List<(string FullName, string Phone, string[] Roles, Guid FacilityId)>();
         foreach (var person in staff)
         {
             if (await staffUserStore.FindByPhoneAsync(person.Phone, cancellationToken) is null)
@@ -72,7 +72,7 @@ public sealed class DevelopmentDataSeeder(
                     FullName = person.FullName,
                     PhoneNumber = person.Phone,
                     PasswordHash = passwordHash,
-                    Role = person.Role,
+                    Roles = person.Roles.ToList(),
                     FacilityId = person.FacilityId
                 }, cancellationToken);
             }

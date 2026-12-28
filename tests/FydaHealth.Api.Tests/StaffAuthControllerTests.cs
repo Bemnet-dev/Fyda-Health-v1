@@ -1,4 +1,6 @@
 using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using FydaHealth.Api.Common;
 using FydaHealth.Api.Modules.Facilities.Services;
 using FaydHealth.Api.Configuration;
 using FaydHealth.Api.Modules.IdentityConsent.Controllers;
@@ -8,10 +10,12 @@ using FaydHealth.Api.Modules.IdentityConsent.Services;
 using FaydHealth.Api.Shared.Auditing;
 using FaydHealth.Api.Shared.Authorization;
 using FaydHealth.Api.Shared.Notifications;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
 using Xunit;
 
 namespace FydaHealth.Api.Tests;
@@ -67,6 +71,96 @@ public sealed class StaffAuthControllerTests
             auditEvent.Action == "staff.refresh" &&
             auditEvent.Outcome == "denied" &&
             auditEvent.Details?.Contains("reuse", StringComparison.OrdinalIgnoreCase) == true);
+    }
+
+    [Fact]
+    public async Task MultiRoleTokenContainsEveryFacilityRoleAndAuthorizesEachRole()
+    {
+        var setup = await CreateSetupAsync([AuthorizationRoles.Nurse, AuthorizationRoles.Doctor]);
+        var session = await SignInAsync(setup.Controller);
+
+        Assert.Equal(AuthorizationRoles.Doctor, session.Role);
+        Assert.Equal(new[] { AuthorizationRoles.Doctor, AuthorizationRoles.Nurse }, session.Roles);
+        Assert.Equal("Hospital", session.FacilityType);
+
+        var jwt = new JwtSecurityTokenHandler { MapInboundClaims = false }.ReadJwtToken(session.AccessToken);
+        var roleClaims = jwt.Claims
+            .Where(claim => claim.Type == "role")
+            .Select(claim => claim.Value)
+            .ToArray();
+        Assert.Equal(new[] { AuthorizationRoles.Doctor, AuthorizationRoles.Nurse }, roleClaims);
+        Assert.Equal("Hospital", jwt.Claims.Single(claim => claim.Type == "facility_type").Value);
+
+        var principal = ValidateToken(session.AccessToken);
+        Assert.True(principal.IsInRole(AuthorizationRoles.Doctor));
+        Assert.True(principal.IsInRole(AuthorizationRoles.Nurse));
+        Assert.False(principal.IsInRole(AuthorizationRoles.FacilityAdmin));
+
+        var actor = ActorContext.FromHttp(new DefaultHttpContext { User = principal });
+        Assert.Equal(new[] { AuthorizationRoles.Doctor, AuthorizationRoles.Nurse }, actor.NormalizedRoles);
+        Assert.True(actor.IsRole(AuthorizationRoles.Doctor));
+        Assert.True(actor.IsRole(AuthorizationRoles.Nurse));
+        Assert.False(actor.IsRole(AuthorizationRoles.FacilityAdmin));
+    }
+
+    [Fact]
+    public async Task RefreshPreservesSelectedFacilityRolesAndFacilityType()
+    {
+        var setup = await CreateSetupAsync(
+            [AuthorizationRoles.FacilityAdmin, AuthorizationRoles.Pharmacist],
+            "Pharmacy");
+        var session = await SignInAsync(setup.Controller);
+        setup.Clock.Advance(TimeSpan.FromMinutes(1));
+
+        var rotated = await setup.Controller.Refresh(
+            new StaffRefreshDTO { RefreshToken = session.RefreshToken! },
+            CancellationToken.None);
+        var next = Assert.IsType<AuthTokenResponseDTO>(
+            Assert.IsType<OkObjectResult>(rotated.Result).Value);
+
+        var expectedRoles = new[] { AuthorizationRoles.Pharmacist, AuthorizationRoles.FacilityAdmin };
+        Assert.Equal(expectedRoles, session.Roles);
+        Assert.Equal(expectedRoles, next.Roles);
+        Assert.Equal(session.Role, next.Role);
+        Assert.Equal(session.FacilityId, next.FacilityId);
+        Assert.Equal("Pharmacy", session.FacilityType);
+        Assert.Equal("Pharmacy", next.FacilityType);
+
+        var jwt = new JwtSecurityTokenHandler { MapInboundClaims = false }.ReadJwtToken(next.AccessToken);
+        Assert.Equal(
+            expectedRoles,
+            jwt.Claims.Where(claim => claim.Type == "role").Select(claim => claim.Value).ToArray());
+        Assert.Equal("Pharmacy", jwt.Claims.Single(claim => claim.Type == "facility_type").Value);
+        Assert.Equal(session.FacilityId.ToString(), jwt.Claims.Single(claim => claim.Type == "facility_id").Value);
+    }
+
+    [Theory]
+    [InlineData("Hospital")]
+    [InlineData("Clinic")]
+    [InlineData("Pharmacy")]
+    public async Task AccessTokenAndResponseCarryFacilityType(string facilityType)
+    {
+        var setup = await CreateSetupAsync(facilityType: facilityType);
+        var session = await SignInAsync(setup.Controller);
+
+        Assert.Equal(facilityType, session.FacilityType);
+        var jwt = new JwtSecurityTokenHandler { MapInboundClaims = false }.ReadJwtToken(session.AccessToken);
+        Assert.Equal(facilityType, jwt.Claims.Single(claim => claim.Type == "facility_type").Value);
+    }
+
+    [Fact]
+    public async Task MfaNormalizesStaffRolesAndNeverIncludesPatientOrUnknownRoles()
+    {
+        var setup = await CreateSetupAsync(
+            [AuthorizationRoles.Doctor, AuthorizationRoles.Patient, "Unknown", AuthorizationRoles.Doctor]);
+        var session = await SignInAsync(setup.Controller);
+
+        Assert.Equal(AuthorizationRoles.Doctor, session.Role);
+        Assert.Equal(new[] { AuthorizationRoles.Doctor }, session.Roles);
+        var jwt = new JwtSecurityTokenHandler { MapInboundClaims = false }.ReadJwtToken(session.AccessToken);
+        Assert.Equal(
+            new[] { AuthorizationRoles.Doctor },
+            jwt.Claims.Where(claim => claim.Type == "role").Select(claim => claim.Value).ToArray());
     }
 
     [Fact]
@@ -147,7 +241,45 @@ public sealed class StaffAuthControllerTests
     {
         var setup = await CreateSetupAsync();
         var session = await SignInAsync(setup.Controller);
-        setup.Staff.Role = AuthorizationRoles.Nurse;
+        setup.Staff.Roles = [AuthorizationRoles.Nurse];
+
+        var result = await setup.Controller.Refresh(
+            new StaffRefreshDTO { RefreshToken = session.RefreshToken! },
+            CancellationToken.None);
+
+        Assert.IsType<UnauthorizedResult>(result.Result);
+        Assert.All(setup.RefreshTokens.Tokens, token => Assert.NotNull(token.RevokedAt));
+        Assert.Contains(setup.Audit.Events, auditEvent =>
+            auditEvent.Action == "staff.refresh" &&
+            auditEvent.Outcome == "denied" &&
+            auditEvent.Details == "Staff role or facility changed; refresh tokens revoked.");
+    }
+
+    [Fact]
+    public async Task RefreshRejectsAddedRoleAndRevokesAllStaffTokens()
+    {
+        var setup = await CreateSetupAsync();
+        var session = await SignInAsync(setup.Controller);
+        setup.Staff.Roles = [AuthorizationRoles.Doctor, AuthorizationRoles.Nurse];
+
+        var result = await setup.Controller.Refresh(
+            new StaffRefreshDTO { RefreshToken = session.RefreshToken! },
+            CancellationToken.None);
+
+        Assert.IsType<UnauthorizedResult>(result.Result);
+        Assert.All(setup.RefreshTokens.Tokens, token => Assert.NotNull(token.RevokedAt));
+        Assert.Contains(setup.Audit.Events, auditEvent =>
+            auditEvent.Action == "staff.refresh" &&
+            auditEvent.Outcome == "denied" &&
+            auditEvent.Details == "Staff role or facility changed; refresh tokens revoked.");
+    }
+
+    [Fact]
+    public async Task RefreshRejectsRemovedRoleAndRevokesAllStaffTokens()
+    {
+        var setup = await CreateSetupAsync([AuthorizationRoles.Doctor, AuthorizationRoles.Nurse]);
+        var session = await SignInAsync(setup.Controller);
+        setup.Staff.Roles = [AuthorizationRoles.Doctor];
 
         var result = await setup.Controller.Refresh(
             new StaffRefreshDTO { RefreshToken = session.RefreshToken! },
@@ -241,7 +373,8 @@ public sealed class StaffAuthControllerTests
     public async Task StaffStoreUpdateRevokesRefreshTokensOnDeactivationRoleOrFacilityChange()
     {
         await AssertStoreUpdateRevokesAsync(staff => staff.IsActive = false);
-        await AssertStoreUpdateRevokesAsync(staff => staff.Role = AuthorizationRoles.Nurse);
+        await AssertStoreUpdateRevokesAsync(staff => staff.Roles = [AuthorizationRoles.Nurse]);
+        await AssertStoreUpdateRevokesAsync(staff => staff.Roles = [AuthorizationRoles.Doctor, AuthorizationRoles.Nurse]);
         await AssertStoreUpdateRevokesAsync(staff => staff.FacilityId = Guid.NewGuid());
     }
 
@@ -257,7 +390,7 @@ public sealed class StaffAuthControllerTests
             FullName = "Dr. Test",
             PhoneNumber = "0911000099",
             PasswordHash = "hash",
-            Role = AuthorizationRoles.Doctor,
+            Roles = [AuthorizationRoles.Doctor],
             FacilityId = FacilityId,
             IsActive = true
         };
@@ -267,7 +400,7 @@ public sealed class StaffAuthControllerTests
             StaffUserId = staff.Id,
             FamilyId = Guid.NewGuid(),
             TokenHash = Guid.NewGuid().ToString("N"),
-            RoleSnapshot = staff.Role,
+            RolesSnapshot = staff.Roles.ToList(),
             FacilityIdSnapshot = staff.FacilityId,
             CreatedAt = Now,
             ExpiresAt = Now.AddDays(7)
@@ -351,6 +484,27 @@ public sealed class StaffAuthControllerTests
         Assert.All(setup.RefreshTokens.Tokens, token => Assert.NotNull(token.RevokedAt));
     }
 
+    private static ClaimsPrincipal ValidateToken(string accessToken)
+    {
+        var handler = new JwtSecurityTokenHandler { MapInboundClaims = false };
+        return handler.ValidateToken(
+            accessToken,
+            new TokenValidationParameters
+            {
+                ValidateIssuer = true,
+                ValidIssuer = "FydaHealth.Api",
+                ValidateAudience = true,
+                ValidAudience = "FydaHealth.Client",
+                ValidateIssuerSigningKey = true,
+                IssuerSigningKey = new SymmetricSecurityKey(
+                    System.Text.Encoding.UTF8.GetBytes("unit-test-signing-key-that-is-at-least-32-bytes-long")),
+                ValidateLifetime = false,
+                NameClaimType = "sub",
+                RoleClaimType = "role"
+            },
+            out _);
+    }
+
     private static async Task<AuthTokenResponseDTO> SignInAsync(StaffAuthController controller)
     {
         var login = await controller.Login(
@@ -365,7 +519,9 @@ public sealed class StaffAuthControllerTests
         return Assert.IsType<AuthTokenResponseDTO>(Assert.IsType<OkObjectResult>(mfa.Result).Value);
     }
 
-    private static async Task<Setup> CreateSetupAsync()
+    private static async Task<Setup> CreateSetupAsync(
+        IReadOnlyList<string>? roles = null,
+        string facilityType = "Hospital")
     {
         var clock = new MutableTimeProvider(Now);
         var staffStore = new InMemoryStaffUserStore();
@@ -375,7 +531,7 @@ public sealed class StaffAuthControllerTests
             FullName = "Dr. Selam Tesfaye",
             PhoneNumber = "0911000001",
             PasswordHash = new PasswordHasher().Hash("Passw0rd!"),
-            Role = AuthorizationRoles.Doctor,
+            Roles = (roles ?? [AuthorizationRoles.Doctor]).ToList(),
             FacilityId = FacilityId,
             IsActive = true
         };
@@ -391,7 +547,7 @@ public sealed class StaffAuthControllerTests
         var facilities = new InMemoryFacilityDirectory(new FacilitySummary(
             FacilityId,
             "Test Facility",
-            "Hospital",
+            facilityType,
             "Verified"));
         var audit = new InMemoryAuditLogger(NullLogger<InMemoryAuditLogger>.Instance);
         var controller = new StaffAuthController(

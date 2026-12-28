@@ -857,7 +857,7 @@ public sealed class ClinicalRecordsService(
         return WriteAsync(async (db, ct) =>
         {
             EnsureRole(actor, "Doctor");
-            if (!string.IsNullOrWhiteSpace(actor.ActorId) && actor.NormalizedRole == "Doctor"
+            if (!string.IsNullOrWhiteSpace(actor.ActorId) && actor.IsRole("Doctor")
                 && !actor.ActorId.Equals(doctorId.Trim(), StringComparison.OrdinalIgnoreCase))
                 throw new ClinicalRecordException(403, "A doctor may only view their own queue.");
 
@@ -1041,7 +1041,7 @@ public sealed class ClinicalRecordsService(
             ValidateText(sealedBy, "Sealing doctor");
             if (!string.IsNullOrWhiteSpace(visit.DoctorId)
                 && !visit.DoctorId.Equals(sealedBy, StringComparison.OrdinalIgnoreCase)
-                && effectiveActor.NormalizedRole == "Doctor"
+                && effectiveActor.IsRole("Doctor")
                 && !string.IsNullOrWhiteSpace(effectiveActor.ActorId))
                 throw new ClinicalRecordException(403, "Only the visit's doctor may seal it.");
 
@@ -1074,7 +1074,7 @@ public sealed class ClinicalRecordsService(
         {
             EnsureRole(actor, "Nurse", "Doctor", "LabTechnician", "Admin");
             await RequirePatientAsync(patientId, ct);
-            var isAdmin = actor.NormalizedRole == "Admin";
+            var isAdmin = actor.IsRole("Admin");
             if (!isAdmin)
             {
                 if (actor.Consent == ConsentState.Denied)
@@ -1588,7 +1588,7 @@ public sealed class ClinicalRecordsService(
 
     private static void EnsureFacilityScope(ActorContext actor, string facilityId)
     {
-        if (actor.NormalizedRole == "Admin") return;
+        if (actor.IsRole("Admin")) return;
         if (!string.IsNullOrWhiteSpace(actor.FacilityId) && !string.IsNullOrWhiteSpace(facilityId)
             && !actor.FacilityId.Equals(facilityId, StringComparison.OrdinalIgnoreCase))
             throw new ClinicalRecordException(403, "Staff may only access records for their own facility.");

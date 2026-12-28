@@ -13,7 +13,7 @@ public sealed class StaffRefreshToken
     public Guid StaffUserId { get; set; }
     public Guid FamilyId { get; set; }
     public string TokenHash { get; set; } = string.Empty;
-    public string RoleSnapshot { get; set; } = string.Empty;
+    public List<string> RolesSnapshot { get; set; } = [];
     public Guid FacilityIdSnapshot { get; set; }
     public string FacilityNameSnapshot { get; set; } = string.Empty;
     public string FacilityTypeSnapshot { get; set; } = string.Empty;

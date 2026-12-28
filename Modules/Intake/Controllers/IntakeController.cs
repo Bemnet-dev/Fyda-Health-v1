@@ -34,7 +34,7 @@ public sealed class IntakeController(IClinicalRecordsService service, IStaffUser
 
         var doctors = (await staffUserStore.ListAsync(cancellationToken))
             .Where(user => user.IsActive
-                && ActorContext.NormalizeRole(user.Role) == "Doctor"
+                && user.Roles.Any(role => ActorContext.NormalizeRole(role) == "Doctor")
                 && user.FacilityId.ToString().Equals(actor.FacilityId.Trim(), StringComparison.OrdinalIgnoreCase))
             .OrderBy(user => user.FullName, StringComparer.OrdinalIgnoreCase)
             .Select(user => new DoctorSummaryDto

@@ -203,7 +203,7 @@ public sealed class ConsentRequestsControllerTests
             FullName = "Dr. Selam Tesfaye",
             PhoneNumber = "0911000001",
             PasswordHash = "unused",
-            Role = AuthorizationRoles.Doctor,
+            Roles = [AuthorizationRoles.Doctor],
             FacilityId = FacilityId
         }, "Test Facility", "Hospital");
 

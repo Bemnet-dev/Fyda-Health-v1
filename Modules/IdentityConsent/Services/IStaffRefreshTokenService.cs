@@ -4,7 +4,7 @@ public interface IStaffRefreshTokenService
 {
     Task<IssuedRefreshToken> IssueAsync(
         Guid staffId,
-        string roleSnapshot,
+        IReadOnlyList<string> rolesSnapshot,
         Guid facilityIdSnapshot,
         string facilityNameSnapshot,
         string facilityTypeSnapshot,
@@ -24,7 +24,7 @@ public sealed record IssuedRefreshToken(
 
 public sealed record RevokedRefreshSession(
     Guid StaffUserId,
-    string RoleSnapshot,
+    IReadOnlyList<string> RolesSnapshot,
     Guid FacilityIdSnapshot);
 
 public enum StaffRefreshRotationStatus
@@ -39,7 +39,7 @@ public sealed record StaffRefreshRotationResult(
     StaffRefreshRotationStatus Status,
     Guid? StaffId,
     IssuedRefreshToken? RefreshToken,
-    string? RoleSnapshot = null,
+    IReadOnlyList<string>? RolesSnapshot = null,
     Guid? FacilityIdSnapshot = null,
     bool IsGraceReplay = false,
     string? FacilityNameSnapshot = null,

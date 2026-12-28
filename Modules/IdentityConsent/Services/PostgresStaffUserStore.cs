@@ -28,6 +28,9 @@ public sealed class PostgresStaffUserStore(
     public async Task AddAsync(StaffUser user, CancellationToken cancellationToken = default)
     {
         user.NormalizedPhone = IdentityNormalization.NormalizePhone(user.PhoneNumber);
+        user.Roles = FaydHealth.Api.Shared.Authorization.AuthorizationRoles
+            .NormalizeStaffRoles(user.Roles)
+            .ToList();
         db.StaffUsers.Add(user);
         try
         {
@@ -50,19 +53,21 @@ public sealed class PostgresStaffUserStore(
             return;
         }
 
-        var entry = db.Entry(existing);
-        var originalRole = entry.Property(candidate => candidate.Role).OriginalValue;
-        var originalFacilityId = entry.Property(candidate => candidate.FacilityId).OriginalValue;
+        var originalRoles = FaydHealth.Api.Shared.Authorization.AuthorizationRoles
+            .NormalizeStaffRoles(existing.Roles);
+        var updatedRoles = FaydHealth.Api.Shared.Authorization.AuthorizationRoles
+            .NormalizeStaffRoles(user.Roles);
+        var originalFacilityId = existing.FacilityId;
         var accessContextChanged =
             !user.IsActive ||
-            !string.Equals(originalRole, user.Role, StringComparison.Ordinal) ||
+            !originalRoles.SequenceEqual(updatedRoles, StringComparer.Ordinal) ||
             originalFacilityId != user.FacilityId;
 
         existing.FullName = user.FullName;
         existing.PhoneNumber = user.PhoneNumber;
         existing.NormalizedPhone = IdentityNormalization.NormalizePhone(user.PhoneNumber);
         existing.PasswordHash = user.PasswordHash;
-        existing.Role = user.Role;
+        existing.Roles = updatedRoles.ToList();
         existing.FacilityId = user.FacilityId;
         existing.IsActive = user.IsActive;
 

@@ -3,6 +3,7 @@ using FaydHealth.Api.Modules.IdentityConsent.DTOs;
 using FaydHealth.Api.Modules.IdentityConsent.Models;
 using FaydHealth.Api.Modules.IdentityConsent.Services;
 using FaydHealth.Api.Shared.Auditing;
+using FaydHealth.Api.Shared.Authorization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -38,7 +39,7 @@ public sealed class StaffAuthController(
                 "staff.login",
                 "denied",
                 actorId: staff?.Id,
-                actorRole: staff?.Role,
+                actorRole: staff is null ? null : FormatRoles(staff.Roles),
                 facilityId: staff?.FacilityId,
                 details: "Invalid credentials."), cancellationToken);
 
@@ -56,7 +57,7 @@ public sealed class StaffAuthController(
             "staff.login",
             "mfa-challenged",
             actorId: staff.Id,
-            actorRole: staff.Role,
+            actorRole: FormatRoles(staff.Roles),
             facilityId: staff.FacilityId), cancellationToken);
 
         return Ok(new MfaChallengeResponseDTO
@@ -91,6 +92,19 @@ public sealed class StaffAuthController(
             return Unauthorized();
         }
 
+        var roles = AuthorizationRoles.NormalizeStaffRoles(staff.Roles);
+        if (roles.Length == 0)
+        {
+            await auditLogger.RecordAsync(AuditEvent.Create(
+                timeProvider.GetUtcNow(),
+                "staff.mfa",
+                "denied",
+                actorId: staff.Id,
+                facilityId: staff.FacilityId,
+                details: "Staff has no valid roles."), cancellationToken);
+            return Unauthorized();
+        }
+
         var facility = await facilityDirectory.GetAsync(staff.FacilityId, cancellationToken);
         if (facility is null)
         {
@@ -99,7 +113,7 @@ public sealed class StaffAuthController(
                 "staff.mfa",
                 "denied",
                 actorId: staff.Id,
-                actorRole: staff.Role,
+                actorRole: FormatRoles(roles),
                 facilityId: staff.FacilityId,
                 details: "Staff facility not found."), cancellationToken);
             return Unauthorized();
@@ -107,7 +121,7 @@ public sealed class StaffAuthController(
 
         var refreshToken = await refreshTokenService.IssueAsync(
             staff.Id,
-            staff.Role,
+            roles,
             staff.FacilityId,
             facility.Name,
             facility.Type,
@@ -122,7 +136,7 @@ public sealed class StaffAuthController(
             "staff.mfa",
             "verified",
             actorId: staff.Id,
-            actorRole: staff.Role,
+            actorRole: FormatRoles(roles),
             facilityId: staff.FacilityId), cancellationToken);
 
         return Ok(new AuthTokenResponseDTO
@@ -130,7 +144,8 @@ public sealed class StaffAuthController(
             AccessToken = token.AccessToken,
             TokenType = "Bearer",
             ExpiresAt = token.ExpiresAt,
-            Role = staff.Role,
+            Role = roles[0],
+            Roles = roles,
             FacilityId = staff.FacilityId,
             FacilityName = facility.Name,
             FacilityType = facility.Type,
@@ -163,7 +178,7 @@ public sealed class StaffAuthController(
                 "staff.refresh",
                 "denied",
                 actorId: rotation.StaffId,
-                actorRole: rotation.RoleSnapshot,
+                actorRole: FormatRoles(rotation.RolesSnapshot),
                 facilityId: rotation.FacilityIdSnapshot,
                 details: detail), cancellationToken);
 
@@ -179,14 +194,16 @@ public sealed class StaffAuthController(
                 "staff.refresh",
                 "denied",
                 actorId: rotation.StaffId,
-                actorRole: staff?.Role ?? rotation.RoleSnapshot,
+                actorRole: FormatRoles(staff?.Roles ?? rotation.RolesSnapshot),
                 facilityId: staff?.FacilityId ?? rotation.FacilityIdSnapshot,
                 details: "Staff account inactive."), cancellationToken);
 
             return Unauthorized();
         }
 
-        if (!string.Equals(staff.Role, rotation.RoleSnapshot, StringComparison.Ordinal) ||
+        var roles = AuthorizationRoles.NormalizeStaffRoles(staff.Roles);
+        var snapshotRoles = AuthorizationRoles.NormalizeStaffRoles(rotation.RolesSnapshot);
+        if (!roles.SequenceEqual(snapshotRoles, StringComparer.Ordinal) ||
             staff.FacilityId != rotation.FacilityIdSnapshot)
         {
             await refreshTokenService.RevokeAllForStaffAsync(staff.Id, cancellationToken);
@@ -195,7 +212,7 @@ public sealed class StaffAuthController(
                 "staff.refresh",
                 "denied",
                 actorId: staff.Id,
-                actorRole: staff.Role,
+                actorRole: FormatRoles(staff.Roles),
                 facilityId: staff.FacilityId,
                 details: "Staff role or facility changed; refresh tokens revoked."), cancellationToken);
 
@@ -213,7 +230,7 @@ public sealed class StaffAuthController(
                 "staff.refresh",
                 "denied",
                 actorId: staff.Id,
-                actorRole: staff.Role,
+                actorRole: FormatRoles(roles),
                 facilityId: staff.FacilityId,
                 details: "Staff facility metadata changed; refresh tokens revoked."), cancellationToken);
             return Unauthorized();
@@ -229,7 +246,7 @@ public sealed class StaffAuthController(
             "staff.refresh",
             rotation.IsGraceReplay ? "grace-replay" : "rotated",
             actorId: staff.Id,
-            actorRole: staff.Role,
+            actorRole: FormatRoles(roles),
             facilityId: staff.FacilityId,
             details: rotation.IsGraceReplay ? "Grace window returned the previously rotated pair." : null),
             cancellationToken);
@@ -239,7 +256,8 @@ public sealed class StaffAuthController(
             AccessToken = token.AccessToken,
             TokenType = "Bearer",
             ExpiresAt = token.ExpiresAt,
-            Role = staff.Role,
+            Role = roles[0],
+            Roles = roles,
             FacilityId = staff.FacilityId,
             FacilityName = facility.Name,
             FacilityType = facility.Type,
@@ -269,7 +287,7 @@ public sealed class StaffAuthController(
                 "staff.logout",
                 "revoked",
                 actorId: revoked.StaffUserId,
-                actorRole: revoked.RoleSnapshot,
+                actorRole: FormatRoles(revoked.RolesSnapshot),
                 facilityId: revoked.FacilityIdSnapshot), cancellationToken);
         }
 
@@ -300,7 +318,7 @@ public sealed class StaffAuthController(
             "staff.password-reset",
             "requested",
             actorId: staff.Id,
-            actorRole: staff.Role,
+            actorRole: FormatRoles(staff.Roles),
             facilityId: staff.FacilityId), cancellationToken);
 
         return Accepted(new MfaChallengeResponseDTO
@@ -336,11 +354,14 @@ public sealed class StaffAuthController(
             "staff.password-reset",
             "completed",
             actorId: staff.Id,
-            actorRole: staff.Role,
+            actorRole: FormatRoles(staff.Roles),
             facilityId: staff.FacilityId), cancellationToken);
 
         return NoContent();
     }
+
+    private static string FormatRoles(IEnumerable<string>? roles) =>
+        AuthorizationRoles.FormatRoleSnapshot(roles);
 
     private ActionResult OtpIssueFailure(OtpIssueStatus status) => status switch
     {

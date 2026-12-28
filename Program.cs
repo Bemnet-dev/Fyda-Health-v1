@@ -302,7 +302,8 @@ if (app.Environment.IsDevelopment())
     var identityPatients = scope.ServiceProvider.GetRequiredService<IPatientStore>();
     var staffUsers = scope.ServiceProvider.GetRequiredService<IStaffUserStore>();
     var demoPatient = await identityPatients.FindByFaydaIdAsync("3078213602903794");
-    var demoDoctor = (await staffUsers.ListAsync()).FirstOrDefault(user => user.Role == AuthorizationRoles.Doctor);
+    var demoDoctor = (await staffUsers.ListAsync()).FirstOrDefault(user =>
+        AuthorizationRoles.NormalizeStaffRoles(user.Roles).Contains(AuthorizationRoles.Doctor));
     var warfarin = await pharmacyDb.Drugs.FirstOrDefaultAsync(drug => drug.Name == "Warfarin");
     var paracetamol = await pharmacyDb.Drugs.FirstOrDefaultAsync(drug => drug.Name == "Paracetamol");
     if (demoPatient is not null && demoDoctor is not null && warfarin is not null && paracetamol is not null)

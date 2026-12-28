@@ -53,11 +53,11 @@ public sealed class IntakeSupportTests
         Assert.Equal("Dawit Tesfaye", dawit!.FullName);
 
         var staff = await staffStore.ListAsync();
-        Assert.Contains(staff, user => user.Role == "Doctor" && user.FacilityId == DevelopmentDataSeeder.FacilityId);
-        Assert.Contains(staff, user => user.Role == "Nurse" && user.FacilityId == DevelopmentDataSeeder.FacilityId);
-        Assert.Contains(staff, user => user.FullName == "Pharmacist Rahel Tadesse" && user.Role == "Pharmacist");
-        Assert.Contains(staff, user => user.Role == "Receptionist" && user.FacilityId == DevelopmentDataSeeder.FacilityId);
-        Assert.Contains(staff, user => user.Role == "FacilityAdmin" && user.FacilityId == DevelopmentDataSeeder.PharmacyFacilityId);
+        Assert.Contains(staff, user => user.Roles.Contains("Doctor") && user.FacilityId == DevelopmentDataSeeder.FacilityId);
+        Assert.Contains(staff, user => user.Roles.Contains("Nurse") && user.FacilityId == DevelopmentDataSeeder.FacilityId);
+        Assert.Contains(staff, user => user.FullName == "Pharmacist Rahel Tadesse" && user.Roles.Contains("Pharmacist"));
+        Assert.Contains(staff, user => user.Roles.Contains("Receptionist") && user.FacilityId == DevelopmentDataSeeder.FacilityId);
+        Assert.Contains(staff, user => user.Roles.Contains("FacilityAdmin") && user.FacilityId == DevelopmentDataSeeder.PharmacyFacilityId);
     }
 
     [Fact]
@@ -189,8 +189,8 @@ public sealed class IntakeSupportTests
 
         var facilityId = DevelopmentDataSeeder.FacilityId.ToString();
         var staff = await staffStore.ListAsync();
-        var doctor = Assert.Single(staff, user => user.Role == "Doctor");
-        var nurse = Assert.Single(staff, user => user.Role == "Nurse");
+        var doctor = Assert.Single(staff, user => user.Roles.Contains("Doctor"));
+        var nurse = Assert.Single(staff, user => user.Roles.Contains("Nurse"));
 
         var service = CreateService(TestClinicalDbFactory.Create(), identityPatients);
         var lookupController = CreateController(service, staffStore, nurse.Id, "Nurse", DevelopmentDataSeeder.FacilityId);
@@ -288,7 +288,7 @@ public sealed class IntakeSupportTests
             FullName = fullName,
             PhoneNumber = phoneNumber,
             PasswordHash = "hash",
-            Role = role,
+            Roles = [role],
             FacilityId = facilityId,
             IsActive = isActive
         };

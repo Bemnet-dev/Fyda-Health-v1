@@ -290,7 +290,7 @@ public sealed class IntegrationWiringTests
         PhoneNumber = "0911000001",
         NormalizedPhone = "0911000001",
         PasswordHash = "test-hash",
-        Role = AuthorizationRoles.Doctor,
+        Roles = [AuthorizationRoles.Doctor],
         FacilityId = facilityId
     };
 
