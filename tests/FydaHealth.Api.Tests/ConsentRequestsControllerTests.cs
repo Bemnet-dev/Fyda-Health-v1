@@ -160,6 +160,24 @@ public sealed class ConsentRequestsControllerTests
     }
 
     [Fact]
+    public async Task CreateRequiresActiveMembershipAtFacility()
+    {
+        var setup = CreateController();
+        var staff = await setup.StaffStore.GetAsync(setup.StaffId);
+        Assert.NotNull(staff);
+        var membership = Assert.Single(staff!.Memberships);
+        membership.Status = StaffMembershipStatuses.Suspended;
+        await setup.StaffStore.UpdateAsync(staff);
+
+        var result = await setup.Controller.Create(
+            new CreateConsentRequestDTO { Scope = ConsentScope.Prescriptions, Purpose = "Prescription review" },
+            CancellationToken.None);
+
+        Assert.IsType<ForbidResult>(result.Result);
+        Assert.Empty(setup.Requests.Requests);
+    }
+
+    [Fact]
     public async Task RevocationStopsConsentCheckerImmediately()
     {
         var timeProvider = new MutableTimeProvider(Now);
@@ -197,15 +215,23 @@ public sealed class ConsentRequestsControllerTests
         });
         var tokenService = new TokenService(options, new MutableTimeProvider(Now));
         var staffId = Guid.NewGuid();
-        var token = tokenService.CreateStaffToken(new StaffUser
+        var membership = new StaffFacilityMembership
+        {
+            StaffUserId = staffId,
+            FacilityId = FacilityId,
+            Roles = [AuthorizationRoles.Doctor],
+            Status = StaffMembershipStatuses.Active
+        };
+        var staff = new StaffUser
         {
             Id = staffId,
             FullName = "Dr. Selam Tesfaye",
             PhoneNumber = "0911000001",
             PasswordHash = "unused",
-            Roles = [AuthorizationRoles.Doctor],
-            FacilityId = FacilityId
-        }, "Test Facility", "Hospital");
+            IsActive = true,
+            Memberships = [membership]
+        };
+        var token = tokenService.CreateStaffToken(staff, membership, "Test Facility", "Hospital");
 
         var handler = new JwtSecurityTokenHandler { MapInboundClaims = false };
         var principal = handler.ValidateToken(
@@ -226,6 +252,7 @@ public sealed class ConsentRequestsControllerTests
 
         Assert.Equal(staffId.ToString(), principal.FindFirstValue("sub"));
         Assert.Equal(AuthorizationRoles.Doctor, principal.FindFirstValue("role"));
+        Assert.Equal(membership.Id.ToString(), principal.FindFirstValue("membership_id"));
         Assert.Equal(FacilityId.ToString(), principal.FindFirstValue("facility_id"));
         Assert.Equal("Test Facility", principal.FindFirstValue("facility_name"));
         Assert.Equal("Hospital", principal.FindFirstValue("facility_type"));
@@ -241,16 +268,36 @@ public sealed class ConsentRequestsControllerTests
         return (response.RequestId, query["state"].ToString(), query["nonce"].ToString());
     }
 
-    private static (ConsentRequestsController Controller, TestConsentGrantStore Grants, InMemoryConsentRequestStore Requests) CreateController(
+    private static (ConsentRequestsController Controller, TestConsentGrantStore Grants, InMemoryConsentRequestStore Requests, InMemoryStaffUserStore StaffStore, Guid StaffId) CreateController(
         ConsentOptions? options = null)
     {
         var consentOptions = options ?? new ConsentOptions();
         var requestStore = new InMemoryConsentRequestStore();
         var grantStore = new TestConsentGrantStore();
+        var staffStore = new InMemoryStaffUserStore();
+        var staffId = Guid.NewGuid();
+        var staff = new StaffUser
+        {
+            Id = staffId,
+            FullName = "Dr. Test Staff",
+            PhoneNumber = "0911000099",
+            PasswordHash = "test-hash",
+            IsActive = true
+        };
+        staff.Memberships.Add(new StaffFacilityMembership
+        {
+            StaffUserId = staffId,
+            FacilityId = FacilityId,
+            Roles = [AuthorizationRoles.Doctor],
+            Status = StaffMembershipStatuses.Active
+        });
+        staffStore.AddAsync(staff).GetAwaiter().GetResult();
+
         var timeProvider = new MutableTimeProvider(Now);
         var controller = new ConsentRequestsController(
             requestStore,
             grantStore,
+            staffStore,
             new FakeFaydaClient(Options.Create(consentOptions)),
             new TestPatientIdentityResolver(),
             new InMemoryFacilityDirectory(new FacilitySummary(
@@ -268,13 +315,13 @@ public sealed class ConsentRequestsControllerTests
         {
             User = new ClaimsPrincipal(new ClaimsIdentity(
             [
-                new Claim("sub", Guid.NewGuid().ToString()),
+                new Claim("sub", staffId.ToString()),
                 new Claim("role", AuthorizationRoles.Doctor),
                 new Claim("facility_id", FacilityId.ToString())
             ], "Test"))
         };
         controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
-        return (controller, grantStore, requestStore);
+        return (controller, grantStore, requestStore, staffStore, staffId);
     }
 
     private sealed class TestHostEnvironment : IHostEnvironment
@@ -341,11 +388,11 @@ public sealed class ConsentRequestsControllerTests
 
     private sealed class TestTokenService(TimeProvider timeProvider) : ITokenService
     {
-        public IssuedToken CreateStaffToken(StaffUser user, string facilityName, string facilityType) =>
-            CreateStaffToken(user, timeProvider.GetUtcNow(), facilityName, facilityType);
+        public IssuedToken CreateStaffToken(StaffUser user, StaffFacilityMembership membership, string facilityName, string facilityType) =>
+            CreateStaffToken(user, membership, timeProvider.GetUtcNow(), facilityName, facilityType);
 
-        public IssuedToken CreateStaffToken(StaffUser user, DateTimeOffset issuedAt, string facilityName, string facilityType) =>
-            new($"access-{user.Id}-{issuedAt:O}", issuedAt.AddMinutes(15));
+        public IssuedToken CreateStaffToken(StaffUser user, StaffFacilityMembership membership, DateTimeOffset issuedAt, string facilityName, string facilityType) =>
+            new($"access-{user.Id}-{membership.Id}-{issuedAt:O}", issuedAt.AddMinutes(15));
 
         public IssuedToken CreatePatientToken(Guid patientId, string fullName) =>
             new("test-patient-token", timeProvider.GetUtcNow().AddMinutes(15));
@@ -354,6 +401,8 @@ public sealed class ConsentRequestsControllerTests
     private sealed class NullNotificationSender : INotificationSender
     {
         public Task SendOtpAsync(string phoneNumber, string code, string purpose, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task SendStaffInviteAsync(string phoneNumber, string inviteCode, DateTimeOffset expiresAt, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
         public Task SendConsentReceiptAsync(Guid patientId, Guid facilityId, string purpose, DateTimeOffset expiresAt, bool revoked, CancellationToken cancellationToken = default) => Task.CompletedTask;
 

@@ -5,6 +5,8 @@ using FydaHealth.Api.Modules.ClinicalRecords.Models;
 using FydaHealth.Api.Modules.Intake.Models;
 using FydaHealth.Api.Modules.Laboratory.Models;
 using FydaHealth.Api.Modules.ClinicalRecords.Services;
+using FaydHealth.Api.Shared.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace FydaHealth.Api.Modules.ClinicalRecords.Integrations.Fhir;
@@ -17,6 +19,7 @@ namespace FydaHealth.Api.Modules.ClinicalRecords.Integrations.Fhir;
 /// through the prescriptions module's read seam; none of the FHIR read models invent data.
 /// </summary>
 [ApiController]
+[Authorize(Roles = $"{AuthorizationRoles.Admin},SystemIntegration")]
 [Route("fhir/R4")]
 public sealed class FhirController(IClinicalRecordsService service) : ControllerBase
 {

@@ -256,36 +256,46 @@ public sealed class ClinicalRecordsService(
 
     // ---------------------------------------------------------------- legacy API
 
-    public Task<EncounterDto> CreateEncounter(CreateEncounterRequest request, CancellationToken cancellationToken = default)
+    public Task<EncounterDto> CreateEncounter(CreateEncounterRequest request, ActorContext actor, string ip, CancellationToken cancellationToken = default)
     {
         ValidateRequired(request.PatientId != Guid.Empty, "Patient ID is required.");
         ValidateText(request.DoctorId, "Doctor ID");
         ValidateText(request.FacilityId, "Facility ID");
         return WriteAsync(async (db, ct) =>
         {
+            EnsureRole(actor, "Doctor", "Admin");
+            var facilityId = request.FacilityId.Trim();
+            var doctorId = request.DoctorId.Trim();
+            EnsureFacilityScope(actor, facilityId);
+            if (!actor.IsRole("Admin")
+                && !string.IsNullOrWhiteSpace(actor.ActorId)
+                && !actor.ActorId.Equals(doctorId, StringComparison.OrdinalIgnoreCase))
+                throw new ClinicalRecordException(403, "A doctor may only create an encounter assigned to themselves.");
+            if (!actor.IsRole("Admin"))
+                await EnsureConsentAsync(request.PatientId, facilityId, actor, ct);
+
             await RequirePatientAsync(request.PatientId, ct);
             var encounter = new Encounter
             {
                 PatientId = request.PatientId,
-                DoctorId = request.DoctorId.Trim(),
-                FacilityId = request.FacilityId.Trim(),
+                DoctorId = doctorId,
+                FacilityId = facilityId,
                 CreatedAt = Now()
             };
             db.Encounters.Add(encounter);
-            await AppendAuditAsync(db, "system", "EncounterCreated", encounter.EncounterId.ToString(), "", "Success", encounter.CreatedAt, ct);
+            await AppendAuditAsync(db, ActorId(actor, "system"), "EncounterCreated", encounter.EncounterId.ToString(), ip, "Success", encounter.CreatedAt, ct);
             await db.SaveChangesAsync(ct);
             return ToDto(encounter);
         }, cancellationToken);
     }
 
-    public Task<ClinicalEntryDto> CreateEntry(Guid encounterId, CreateClinicalEntryRequest request, string ip, CancellationToken cancellationToken = default)
-        => CreateEntry(encounterId, request, ActorContext.Legacy, ip, cancellationToken);
-
-    public Task<IReadOnlyList<ClinicalEntryDto>> GetEntries(Guid encounterId, string ip, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<ClinicalEntryDto>> GetEntries(Guid encounterId, ActorContext actor, string ip, CancellationToken cancellationToken = default)
         => WriteAsync(async (db, ct) =>
         {
-            await RequireEncounterAsync(db, encounterId, ct);
-            await AppendAuditAsync(db, "system", "ClinicalEntryRead", encounterId.ToString(), ip, "Success", Now(), ct);
+            EnsureRole(actor, "Doctor", "Nurse", "LabTechnician", "Admin");
+            var encounter = await RequireEncounterAsync(db, encounterId, ct);
+            await EnsureLegacyReadAccessAsync(encounter, actor, ct);
+            await AppendAuditAsync(db, ActorId(actor, "system"), "ClinicalEntryRead", encounterId.ToString(), ip, "Success", Now(), ct);
             var entries = await db.ClinicalEntries
                 .AsNoTracking()
                 .Where(entry => entry.EncounterId == encounterId)
@@ -296,23 +306,26 @@ public sealed class ClinicalRecordsService(
             return (IReadOnlyList<ClinicalEntryDto>)entries.Select(ToDto).ToList();
         }, cancellationToken);
 
-    public Task<ClinicalEntryDto> GetEntry(Guid entryId, string ip, CancellationToken cancellationToken = default)
+    public Task<ClinicalEntryDto> GetEntry(Guid entryId, ActorContext actor, string ip, CancellationToken cancellationToken = default)
         => WriteAsync(async (db, ct) =>
         {
+            EnsureRole(actor, "Doctor", "Nurse", "LabTechnician", "Admin");
             var entry = await RequireEntryAsync(db, entryId, ct);
-            await AppendAuditAsync(db, "system", "ClinicalEntryRead", entryId.ToString(), ip, "Success", Now(), ct);
+            var encounter = await RequireEncounterAsync(db, entry.EncounterId, ct);
+            await EnsureLegacyReadAccessAsync(encounter, actor, ct);
+            await AppendAuditAsync(db, ActorId(actor, "system"), "ClinicalEntryRead", entryId.ToString(), ip, "Success", Now(), ct);
             await db.SaveChangesAsync(ct);
             return ToDto(entry);
         }, cancellationToken);
 
-    public Task<AddendumDto> CreateAddendum(Guid entryId, CreateAddendumRequest request, string ip, CancellationToken cancellationToken = default)
-        => CreateAddendum(entryId, request, ActorContext.Legacy, ip, cancellationToken);
-
-    public Task<IReadOnlyList<AddendumDto>> GetAddenda(Guid entryId, string ip, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<AddendumDto>> GetAddenda(Guid entryId, ActorContext actor, string ip, CancellationToken cancellationToken = default)
         => WriteAsync(async (db, ct) =>
         {
-            await RequireEntryAsync(db, entryId, ct);
-            await AppendAuditAsync(db, "system", "AddendumRead", entryId.ToString(), ip, "Success", Now(), ct);
+            EnsureRole(actor, "Doctor", "Nurse", "LabTechnician", "Admin");
+            var entry = await RequireEntryAsync(db, entryId, ct);
+            var encounter = await RequireEncounterAsync(db, entry.EncounterId, ct);
+            await EnsureLegacyReadAccessAsync(encounter, actor, ct);
+            await AppendAuditAsync(db, ActorId(actor, "system"), "AddendumRead", entryId.ToString(), ip, "Success", Now(), ct);
             var addenda = await db.Addenda
                 .AsNoTracking()
                 .Where(item => item.TargetEntryId == entryId)
@@ -323,14 +336,11 @@ public sealed class ClinicalRecordsService(
             return (IReadOnlyList<AddendumDto>)addenda.Select(ToDto).ToList();
         }, cancellationToken);
 
-    public Task<LabOrderDto> CreateLabOrder(Guid encounterId, CreateLabOrderRequest request, string ip, CancellationToken cancellationToken = default)
-        => CreateLabOrder(encounterId, request, ActorContext.Legacy, ip, cancellationToken);
-
-    public Task<LabOrderDto> CancelLabOrder(Guid orderId, string actor, string ip, CancellationToken cancellationToken = default)
+    public Task<LabOrderDto> CancelLabOrder(Guid orderId, ActorContext actor, string ip, CancellationToken cancellationToken = default)
     {
-        ValidateText(actor, "Actor");
         return WriteWithLabAsync(async (db, labDb, ct) =>
         {
+            EnsureRole(actor, "Doctor");
             var orderRef = await labDb.LabOrders
                 .AsNoTracking()
                 .FirstOrDefaultAsync(item => item.OrderId == orderId, ct)
@@ -339,6 +349,12 @@ public sealed class ClinicalRecordsService(
                 ?? throw new ClinicalRecordException(404, "Visit not found.");
             var order = await LockLabOrderAsync(labDb, orderId, ct)
                 ?? throw new ClinicalRecordException(404, "Lab order not found.");
+            EnsureFacilityScope(actor, encounter.FacilityId);
+            await EnsureConsentAsync(encounter.PatientId, encounter.FacilityId, actor, ct);
+            if (!string.IsNullOrWhiteSpace(encounter.DoctorId)
+                && !string.IsNullOrWhiteSpace(actor.ActorId)
+                && !encounter.DoctorId.Equals(actor.ActorId, StringComparison.OrdinalIgnoreCase))
+                throw new ClinicalRecordException(403, "Only the visit's doctor may cancel its lab orders.");
             if (order.Status != LabOrderStatus.Ordered)
                 throw new ClinicalRecordException(409, "Only ordered lab tests can be cancelled.");
 
@@ -353,18 +369,12 @@ public sealed class ClinicalRecordsService(
             if (allDone && encounter.Status == EncounterStatus.Open)
                 encounter.Status = EncounterStatus.AwaitingDoctor;
 
-            await AppendAuditAsync(db, actor.Trim(), "LabOrderCancelled", orderId.ToString(), ip, "Success", Now(), ct);
+            await AppendAuditAsync(db, ActorId(actor, "system"), "LabOrderCancelled", orderId.ToString(), ip, "Success", Now(), ct);
             await labDb.SaveChangesAsync(ct);
             await db.SaveChangesAsync(ct);
             return ToDto(order);
         }, cancellationToken);
     }
-
-    public Task<IReadOnlyList<LabOrderDto>> GetLabOrders(LabOrderStatus? status, string ip, CancellationToken cancellationToken = default)
-        => GetLabOrders(status, ActorContext.Legacy, ip, cancellationToken);
-
-    public Task<LabResultDto> SubmitLabResult(Guid orderId, SubmitLabResultRequest request, string ip, CancellationToken cancellationToken = default)
-        => SubmitLabResult(orderId, request, ActorContext.Legacy, ip, cancellationToken);
 
     public async Task<PagedResult<AuditLogDto>> GetAuditLogs(
         string? actor,
@@ -442,12 +452,33 @@ public sealed class ClinicalRecordsService(
         DateTimeOffset? to,
         int page,
         int pageSize,
+        ActorContext actor,
+        string ip,
         CancellationToken cancellationToken = default)
     {
         ValidateDates(from, to);
         (page, pageSize) = NormalizePage(page, pageSize);
         return WriteWithLabAsync(async (db, labDb, ct) =>
         {
+            EnsureRole(actor, "Doctor", "Nurse", "LabTechnician", "Admin");
+            var isAdmin = actor.IsRole("Admin");
+            string? scopedFacility = null;
+            if (!isAdmin)
+            {
+                if (string.IsNullOrWhiteSpace(actor.FacilityId))
+                    throw new ClinicalRecordException(403, "A facility claim is required for this operation.");
+                scopedFacility = actor.FacilityId.Trim();
+                if (!string.IsNullOrWhiteSpace(facilityId)
+                    && !scopedFacility.Equals(facilityId.Trim(), StringComparison.OrdinalIgnoreCase))
+                    throw new ClinicalRecordException(403, "Staff may only search records for their own facility.");
+                if (actor.Consent == ConsentState.Denied)
+                    throw new ClinicalRecordException(403, "Patient consent has been refused for this access.");
+            }
+            else if (!string.IsNullOrWhiteSpace(facilityId))
+            {
+                scopedFacility = facilityId.Trim();
+            }
+
             Patient? patient = null;
             if (!string.IsNullOrWhiteSpace(faydaId))
             {
@@ -458,8 +489,21 @@ public sealed class ClinicalRecordsService(
             var encounters = await db.Encounters
                 .AsNoTracking()
                 .Where(encounter => (!encounterId.HasValue || encounter.EncounterId == encounterId.Value)
-                    && (patient == null || encounter.PatientId == patient.Id))
+                    && (patient == null || encounter.PatientId == patient.Id)
+                    && (scopedFacility == null || encounter.FacilityId.ToLower() == scopedFacility.ToLower()))
                 .ToListAsync(ct);
+            if (!isAdmin)
+            {
+                var consented = new List<Encounter>();
+                foreach (var encounter in encounters)
+                {
+                    var consent = await EffectiveConsentAsync(encounter.PatientId, encounter.FacilityId, actor, ct);
+                    if (consent == ConsentState.Denied || (FailClosed && consent == ConsentState.Unknown))
+                        continue;
+                    consented.Add(encounter);
+                }
+                encounters = consented;
+            }
             var encounterIds = encounters.Select(encounter => encounter.EncounterId).ToHashSet();
             var encounterMap = encounters.ToDictionary(encounter => encounter.EncounterId);
 
@@ -489,7 +533,8 @@ public sealed class ClinicalRecordsService(
             if (recordType is null or "ClinicalEntry" or "Note")
             {
                 results.AddRange(entries
-                    .Where(item => Match(item.FacilityId, facilityId)
+                    .Where(item => encounterIds.Contains(item.EncounterId)
+                        && Match(item.FacilityId, scopedFacility)
                         && Match(item.AuthorId, authorId)
                         && InRange(item.CreatedAt, from, to))
                     .Select(item => new RecordSearchResultDto
@@ -508,8 +553,9 @@ public sealed class ClinicalRecordsService(
             {
                 results.AddRange(addenda
                     .Where(item => entryMap.TryGetValue(item.TargetEntryId, out var target)
-                        && Match(target.FacilityId, facilityId)
-                        && Match(item.FacilityId, facilityId)
+                        && encounterIds.Contains(target.EncounterId)
+                        && Match(target.FacilityId, scopedFacility)
+                        && Match(item.FacilityId, scopedFacility)
                         && Match(item.AuthorId, authorId)
                         && InRange(item.CreatedAt, from, to))
                     .Select(item =>
@@ -533,7 +579,7 @@ public sealed class ClinicalRecordsService(
                 results.AddRange(labResults
                     .Where(item => encounterIds.Contains(item.EncounterId)
                         && encounterMap.TryGetValue(item.EncounterId, out var encounter)
-                        && Match(encounter.FacilityId, facilityId)
+                        && Match(encounter.FacilityId, scopedFacility)
                         && Match(item.DoctorId, authorId)
                         && InRange(item.RecordedAt, from, to))
                     .Select(item =>
@@ -556,7 +602,7 @@ public sealed class ClinicalRecordsService(
                 .OrderByDescending(item => item.CreatedAt)
                 .ThenBy(item => item.RecordId)
                 .ToList();
-            await AppendAuditAsync(db, "system", "RecordSearch", "records", "", "Success", Now(), ct);
+            await AppendAuditAsync(db, ActorId(actor, "system"), "RecordSearch", "records", ip, "Success", Now(), ct);
             await db.SaveChangesAsync(ct);
             return new PagedResult<RecordSearchResultDto>
             {
@@ -1574,23 +1620,30 @@ public sealed class ClinicalRecordsService(
             throw new ClinicalRecordException(403, "Valid patient consent for this facility is required.");
     }
 
-    private void EnsureRole(ActorContext actor, params string[] allowedRoles)
+    private static void EnsureRole(ActorContext actor, params string[] allowedRoles)
     {
-        if (actor.NormalizedRole.Length == 0)
-        {
-            if (FailClosed && actor.HasIdentityInfo)
-                throw new ClinicalRecordException(403, "A staff role is required for this operation.");
-            return;
-        }
+        if (actor.NormalizedRoles.Count == 0)
+            throw new ClinicalRecordException(403, "A staff role is required for this operation.");
         if (!actor.IsRole(allowedRoles))
             throw new ClinicalRecordException(403, $"Role '{actor.NormalizedRole}' may not perform this operation.");
+    }
+
+    private async Task EnsureLegacyReadAccessAsync(
+        Encounter encounter,
+        ActorContext actor,
+        CancellationToken cancellationToken)
+    {
+        if (actor.IsRole("Admin")) return;
+        EnsureFacilityScope(actor, encounter.FacilityId);
+        await EnsureConsentAsync(encounter.PatientId, encounter.FacilityId, actor, cancellationToken);
     }
 
     private static void EnsureFacilityScope(ActorContext actor, string facilityId)
     {
         if (actor.IsRole("Admin")) return;
-        if (!string.IsNullOrWhiteSpace(actor.FacilityId) && !string.IsNullOrWhiteSpace(facilityId)
-            && !actor.FacilityId.Equals(facilityId, StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(actor.FacilityId) || string.IsNullOrWhiteSpace(facilityId))
+            throw new ClinicalRecordException(403, "A facility claim is required for this operation.");
+        if (!actor.FacilityId.Trim().Equals(facilityId.Trim(), StringComparison.OrdinalIgnoreCase))
             throw new ClinicalRecordException(403, "Staff may only access records for their own facility.");
     }
 

@@ -7,11 +7,13 @@ using Microsoft.AspNetCore.Authorization;
 namespace FydaHealth.Api.Modules.Facilities.Controllers;
 
 [ApiController]
+[Authorize]
 [Route("api/v1/facilities")]
 public class FacilitiesController(IFacilityService facilityService) : ControllerBase
 {
     /// <summary>Register a new facility. Starts as Pending. (Public)</summary>
     [HttpPost]
+    [AllowAnonymous]
     [ProducesResponseType(typeof(FacilityDto), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<FacilityDto>> Register(

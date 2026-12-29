@@ -2,11 +2,14 @@ using FydaHealth.Api.Common;
 using FydaHealth.Api.Modules.ClinicalRecords.DTOs;
 using FydaHealth.Api.Modules.Intake.DTOs;
 using FydaHealth.Api.Modules.ClinicalRecords.Services;
+using FaydHealth.Api.Shared.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace FydaHealth.Api.Modules.ClinicalRecords.Controllers;
 
 [ApiController]
+[Authorize(Roles = $"{AuthorizationRoles.Doctor},{AuthorizationRoles.Nurse},{AuthorizationRoles.LabTechnician},{AuthorizationRoles.Admin}")]
 [Route("api/records")]
 public sealed class RecordsController(IClinicalRecordsService service) : ControllerBase
 {
@@ -21,6 +24,10 @@ public sealed class RecordsController(IClinicalRecordsService service) : Control
         [FromQuery] DateTimeOffset? to,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 50)
-        => Ok(ApiResponse<PagedResult<RecordSearchResultDto>>.Ok(await service.SearchRecords(
-            faydaId, encounterId, facilityId, authorId, recordType, from, to, page, pageSize, HttpContext.RequestAborted)));
+    {
+        var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        return Ok(ApiResponse<PagedResult<RecordSearchResultDto>>.Ok(await service.SearchRecords(
+            faydaId, encounterId, facilityId, authorId, recordType, from, to, page, pageSize,
+            ActorContext.FromHttp(HttpContext), ip, HttpContext.RequestAborted)));
+    }
 }

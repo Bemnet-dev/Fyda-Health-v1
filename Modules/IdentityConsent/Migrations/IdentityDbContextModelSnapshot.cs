@@ -387,6 +387,74 @@ namespace FydaHealth.Api.Modules.IdentityConsent.Migrations
                         });
                 });
 
+            modelBuilder.Entity("FaydHealth.Api.Modules.IdentityConsent.Models.StaffFacilityMembership", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("FacilityId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("facility_id");
+
+                    b.Property<DateTimeOffset?>("RejectedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("rejected_at");
+
+                    b.Property<string>("RejectionReason")
+                        .HasColumnType("text")
+                        .HasColumnName("rejection_reason");
+
+                    b.PrimitiveCollection<List<string>>("Roles")
+                        .IsRequired()
+                        .HasColumnType("text[]")
+                        .HasColumnName("roles");
+
+                    b.Property<Guid>("StaffUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("staff_user_id");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.Property<DateTimeOffset?>("VerifiedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("verified_at");
+
+                    b.Property<Guid?>("VerifiedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("verified_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_staff_facility_memberships");
+
+                    b.HasIndex("StaffUserId")
+                        .HasDatabaseName("ix_staff_facility_memberships_staff_user_id");
+
+                    b.HasIndex("FacilityId", "Status")
+                        .HasDatabaseName("ix_staff_facility_memberships_facility_id_status");
+
+                    b.HasIndex("StaffUserId", "FacilityId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_staff_facility_memberships_staff_user_facility");
+
+                    b.ToTable("staff_facility_memberships", "identity", t =>
+                        {
+                            t.HasCheckConstraint("ck_staff_facility_memberships_facility_not_empty", "facility_id <> '00000000-0000-0000-0000-000000000000'::uuid");
+
+                            t.HasCheckConstraint("ck_staff_facility_memberships_roles_valid", "cardinality(roles) > 0 AND array_position(roles, NULL) IS NULL AND roles <@ ARRAY['Receptionist','Doctor','Nurse','LabTechnician','Pharmacist','FacilityAdmin','Admin']::text[]");
+
+                            t.HasCheckConstraint("ck_staff_facility_memberships_status_valid", "status IN ('PendingVerification','Active','Rejected','Suspended')");
+                        });
+                });
+
             modelBuilder.Entity("FaydHealth.Api.Modules.IdentityConsent.Models.StaffRefreshToken", b =>
                 {
                     b.Property<Guid>("Id")
@@ -420,6 +488,10 @@ namespace FydaHealth.Api.Modules.IdentityConsent.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("family_id");
 
+                    b.Property<Guid>("MembershipIdSnapshot")
+                        .HasColumnType("uuid")
+                        .HasColumnName("membership_id_snapshot");
+
                     b.Property<Guid?>("ReplacedByTokenId")
                         .HasColumnType("uuid")
                         .HasColumnName("replaced_by_token_id");
@@ -452,8 +524,14 @@ namespace FydaHealth.Api.Modules.IdentityConsent.Migrations
                     b.HasIndex("ExpiresAt")
                         .HasDatabaseName("ix_staff_refresh_tokens_expires_at");
 
+                    b.HasIndex("FacilityIdSnapshot")
+                        .HasDatabaseName("ix_staff_refresh_tokens_facility_id_snapshot");
+
                     b.HasIndex("FamilyId")
                         .HasDatabaseName("ix_staff_refresh_tokens_family_id");
+
+                    b.HasIndex("MembershipIdSnapshot")
+                        .HasDatabaseName("ix_staff_refresh_tokens_membership_id_snapshot");
 
                     b.HasIndex("ReplacedByTokenId")
                         .HasDatabaseName("ix_staff_refresh_tokens_replaced_by_token_id");
@@ -482,18 +560,38 @@ namespace FydaHealth.Api.Modules.IdentityConsent.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
-                    b.Property<Guid>("FacilityId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("facility_id");
+                    b.Property<string>("ContactEmail")
+                        .HasColumnType("text")
+                        .HasColumnName("contact_email");
 
                     b.Property<string>("FullName")
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("full_name");
 
+                    b.Property<string>("InviteCodeHash")
+                        .HasColumnType("text")
+                        .HasColumnName("invite_code_hash");
+
+                    b.Property<DateTimeOffset?>("InviteConsumedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("invite_consumed_at");
+
+                    b.Property<DateTimeOffset?>("InviteExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("invite_expires_at");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean")
                         .HasColumnName("is_active");
+
+                    b.Property<string>("LicenseNumber")
+                        .HasColumnType("text")
+                        .HasColumnName("license_number");
+
+                    b.Property<bool>("MustChangePassword")
+                        .HasColumnType("boolean")
+                        .HasColumnName("must_change_password");
 
                     b.Property<string>("NormalizedPhone")
                         .IsRequired()
@@ -510,16 +608,21 @@ namespace FydaHealth.Api.Modules.IdentityConsent.Migrations
                         .HasColumnType("text")
                         .HasColumnName("phone_number");
 
-                    b.PrimitiveCollection<List<string>>("Roles")
-                        .IsRequired()
-                        .HasColumnType("text[]")
-                        .HasColumnName("roles");
+                    b.Property<string>("Specialty")
+                        .HasColumnType("text")
+                        .HasColumnName("specialty");
+
+                    b.Property<DateTimeOffset?>("TemporaryPasswordExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("temporary_password_expires_at");
 
                     b.HasKey("Id")
                         .HasName("pk_staff_users");
 
-                    b.HasIndex("FacilityId")
-                        .HasDatabaseName("ix_staff_users_facility_id");
+                    b.HasIndex("LicenseNumber")
+                        .IsUnique()
+                        .HasDatabaseName("ux_staff_users_license_number")
+                        .HasFilter("license_number IS NOT NULL");
 
                     b.HasIndex("NormalizedPhone")
                         .IsUnique()
@@ -528,9 +631,24 @@ namespace FydaHealth.Api.Modules.IdentityConsent.Migrations
                     b.ToTable("staff_users", "identity", t =>
                         {
                             t.HasCheckConstraint("ck_staff_users_normalized_phone_digits", "normalized_phone ~ '^[0-9]{7,}$'");
-
-                            t.HasCheckConstraint("ck_staff_users_roles_valid", "cardinality(roles) > 0 AND array_position(roles, NULL) IS NULL AND roles <@ ARRAY['Receptionist','Doctor','Nurse','LabTechnician','Pharmacist','FacilityAdmin','Admin']::text[]");
                         });
+                });
+
+            modelBuilder.Entity("FaydHealth.Api.Modules.IdentityConsent.Models.StaffFacilityMembership", b =>
+                {
+                    b.HasOne("FaydHealth.Api.Modules.IdentityConsent.Models.StaffUser", "StaffUser")
+                        .WithMany("Memberships")
+                        .HasForeignKey("StaffUserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_staff_facility_memberships_staff_user_id");
+
+                    b.Navigation("StaffUser");
+                });
+
+            modelBuilder.Entity("FaydHealth.Api.Modules.IdentityConsent.Models.StaffUser", b =>
+                {
+                    b.Navigation("Memberships");
                 });
 #pragma warning restore 612, 618
         }

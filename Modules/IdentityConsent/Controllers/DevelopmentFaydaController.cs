@@ -13,8 +13,8 @@ namespace FaydHealth.Api.Modules.IdentityConsent.Controllers;
 /// real identity; it only lets a developer continue the canonical redirect/callback flow.
 /// </summary>
 [ApiController]
+[Authorize]
 [ApiExplorerSettings(IgnoreApi = true)]
-[AllowAnonymous]
 public sealed class DevelopmentFaydaController(
     IOptions<ConsentOptions> options,
     IHostEnvironment environment,
@@ -23,6 +23,7 @@ public sealed class DevelopmentFaydaController(
     private readonly ConsentOptions _options = options.Value;
 
     [HttpGet("/dev/fayda/login")]
+    [AllowAnonymous]
     public IActionResult Login([FromQuery] string? state, [FromQuery] string? nonce)
     {
         if (!environment.IsDevelopment())

@@ -18,9 +18,10 @@ public sealed class TokenService(
 
     public IssuedToken CreateStaffToken(
         StaffUser user,
+        StaffFacilityMembership membership,
         string facilityName,
         string facilityType) =>
-        CreateStaffToken(user, timeProvider.GetUtcNow(), facilityName, facilityType);
+        CreateStaffToken(user, membership, timeProvider.GetUtcNow(), facilityName, facilityType);
 
     /// <summary>
     /// Creates a staff access token at an explicit issued-at instant so a refresh grace-window
@@ -28,12 +29,13 @@ public sealed class TokenService(
     /// </summary>
     public IssuedToken CreateStaffToken(
         StaffUser user,
+        StaffFacilityMembership membership,
         DateTimeOffset issuedAt,
         string facilityName,
         string facilityType)
     {
         return CreateToken(
-            StaffClaims(user, facilityName, facilityType).Append(new Claim(TokenTypeClaim, AccessTokenType)),
+            StaffClaims(user, membership, facilityName, facilityType).Append(new Claim(TokenTypeClaim, AccessTokenType)),
             issuedAt,
             TimeSpan.FromMinutes(_options.TokenLifetimeMinutes));
     }
@@ -51,6 +53,7 @@ public sealed class TokenService(
 
     private static IEnumerable<Claim> StaffClaims(
         StaffUser user,
+        StaffFacilityMembership membership,
         string facilityName,
         string facilityType)
     {
@@ -58,7 +61,8 @@ public sealed class TokenService(
         {
             new(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
             new(JwtRegisteredClaimNames.Name, user.FullName),
-            new("facility_id", user.FacilityId.ToString()),
+            new("membership_id", membership.Id.ToString()),
+            new("facility_id", membership.FacilityId.ToString()),
             new("facility_name", facilityName),
             new("facility_type", facilityType)
         };
@@ -66,7 +70,7 @@ public sealed class TokenService(
         // Emit one role claim per role so JwtBearer's RoleClaimType sees every role and
         // RequireRole policies pass when any facility role matches. Infrastructural
         // multiple claims become a JSON array in the access token.
-        foreach (var role in Shared.Authorization.AuthorizationRoles.NormalizeStaffRoles(user.Roles))
+        foreach (var role in Shared.Authorization.AuthorizationRoles.NormalizeStaffRoles(membership.Roles))
         {
             claims.Add(new Claim("role", role));
         }

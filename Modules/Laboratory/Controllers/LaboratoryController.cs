@@ -5,6 +5,8 @@ using FydaHealth.Api.Modules.ClinicalRecords.Models;
 using FydaHealth.Api.Modules.Intake.Models;
 using FydaHealth.Api.Modules.Laboratory.Models;
 using FydaHealth.Api.Modules.ClinicalRecords.Services;
+using FaydHealth.Api.Shared.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace FydaHealth.Api.Modules.Laboratory.Controllers;
@@ -13,6 +15,7 @@ namespace FydaHealth.Api.Modules.Laboratory.Controllers;
 /// attaches the result to that same visit (FR-411/FR-412/FR-419) and may correct it
 /// only with a new linked result (FR-413). Lab results never modify doctor entries.</summary>
 [ApiController]
+[Authorize(Policy = AuthorizationPolicies.Staff)]
 [Route("api/v1")]
 public sealed class LaboratoryController(IClinicalRecordsService service) : ControllerBase
 {
@@ -22,7 +25,7 @@ public sealed class LaboratoryController(IClinicalRecordsService service) : Cont
     [ProducesResponseType(typeof(ApiResponse<LabOrderDto>), StatusCodes.Status201Created)]
     public async Task<ActionResult<ApiResponse<LabOrderDto>>> CreateLabOrder(Guid visitId, CreateLabOrderRequest request)
     {
-        var actor = ActorContext.FromHttp(HttpContext, request.DoctorId);
+        var actor = ActorContext.FromHttp(HttpContext);
         var order = await service.CreateLabOrder(visitId, request, actor, Ip(), HttpContext.RequestAborted);
         return Created($"/api/v1/lab-orders/{order.OrderId}", ApiResponse<LabOrderDto>.Ok(order));
     }
@@ -39,7 +42,7 @@ public sealed class LaboratoryController(IClinicalRecordsService service) : Cont
     [ProducesResponseType(typeof(ApiResponse<LabResultDto>), StatusCodes.Status201Created)]
     public async Task<ActionResult<ApiResponse<LabResultDto>>> SubmitLabResult(Guid orderId, SubmitLabResultRequest request)
     {
-        var actor = ActorContext.FromHttp(HttpContext, request.TechnicianId);
+        var actor = ActorContext.FromHttp(HttpContext);
         var result = await service.SubmitLabResult(orderId, request, actor, Ip(), HttpContext.RequestAborted);
         return Created($"/api/v1/lab-results/{result.LabId}", ApiResponse<LabResultDto>.Ok(result));
     }
@@ -49,7 +52,7 @@ public sealed class LaboratoryController(IClinicalRecordsService service) : Cont
     [ProducesResponseType(typeof(ApiResponse<LabResultDto>), StatusCodes.Status201Created)]
     public async Task<ActionResult<ApiResponse<LabResultDto>>> CreateCorrection(Guid resultId, CreateLabResultCorrectionRequest request)
     {
-        var actor = ActorContext.FromHttp(HttpContext, request.TechnicianId);
+        var actor = ActorContext.FromHttp(HttpContext);
         var result = await service.CreateLabResultCorrection(resultId, request, actor, Ip(), HttpContext.RequestAborted);
         return Created($"/api/v1/lab-results/{result.LabId}", ApiResponse<LabResultDto>.Ok(result));
     }

@@ -51,30 +51,50 @@ public sealed class DevelopmentDataSeeder(
             ("Pharmacy Admin Liya Bekele", "0911000009", [Shared.Authorization.AuthorizationRoles.FacilityAdmin], PharmacyFacilityId)
         };
 
-        // Seed missing rows individually so a partially seeded database converges
-        // without duplicating staff accounts on restart.
-        var missingStaff = new List<(string FullName, string Phone, string[] Roles, Guid FacilityId)>();
+        // Seed missing accounts/memberships individually so a partially seeded database
+        // converges without duplicating staff accounts on restart.
+        var passwordHash = passwordHasher.Hash("Passw0rd!");
         foreach (var person in staff)
         {
-            if (await staffUserStore.FindByPhoneAsync(person.Phone, cancellationToken) is null)
+            var existing = await staffUserStore.FindByPhoneAsync(person.Phone, cancellationToken);
+            if (existing is null)
             {
-                missingStaff.Add(person);
-            }
-        }
-
-        if (missingStaff.Count > 0)
-        {
-            var passwordHash = passwordHasher.Hash("Passw0rd!");
-            foreach (var person in missingStaff)
-            {
-                await staffUserStore.AddAsync(new StaffUser
+                var account = new StaffUser
                 {
                     FullName = person.FullName,
                     PhoneNumber = person.Phone,
                     PasswordHash = passwordHash,
+                    IsActive = true,
+                    Memberships =
+                    [
+                        new StaffFacilityMembership
+                        {
+                            FacilityId = person.FacilityId,
+                            Roles = person.Roles.ToList(),
+                            Status = StaffMembershipStatuses.Active,
+                            VerifiedAt = DateTimeOffset.UtcNow
+                        }
+                    ]
+                };
+                foreach (var membership in account.Memberships)
+                {
+                    membership.StaffUserId = account.Id;
+                }
+                await staffUserStore.AddAsync(account, cancellationToken);
+                continue;
+            }
+
+            if (existing.FindMembership(person.FacilityId) is null)
+            {
+                existing.Memberships.Add(new StaffFacilityMembership
+                {
+                    StaffUserId = existing.Id,
+                    FacilityId = person.FacilityId,
                     Roles = person.Roles.ToList(),
-                    FacilityId = person.FacilityId
-                }, cancellationToken);
+                    Status = StaffMembershipStatuses.Active,
+                    VerifiedAt = DateTimeOffset.UtcNow
+                });
+                await staffUserStore.UpdateAsync(existing, cancellationToken);
             }
         }
 

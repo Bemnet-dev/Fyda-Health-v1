@@ -10,20 +10,17 @@ public interface IClinicalRecordsService
 {
     bool FailClosed { get; }
 
-    // Legacy entry points (pre-v1 routes / direct service tests): trusted internal calls.
-    Task<EncounterDto> CreateEncounter(CreateEncounterRequest request, CancellationToken cancellationToken = default);
-    Task<ClinicalEntryDto> CreateEntry(Guid encounterId, CreateClinicalEntryRequest request, string ip, CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<ClinicalEntryDto>> GetEntries(Guid encounterId, string ip, CancellationToken cancellationToken = default);
-    Task<ClinicalEntryDto> GetEntry(Guid entryId, string ip, CancellationToken cancellationToken = default);
-    Task<AddendumDto> CreateAddendum(Guid entryId, CreateAddendumRequest request, string ip, CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<AddendumDto>> GetAddenda(Guid entryId, string ip, CancellationToken cancellationToken = default);
-    Task<LabOrderDto> CreateLabOrder(Guid encounterId, CreateLabOrderRequest request, string ip, CancellationToken cancellationToken = default);
-    Task<LabOrderDto> CancelLabOrder(Guid orderId, string actor, string ip, CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<LabOrderDto>> GetLabOrders(LabOrderStatus? status, string ip, CancellationToken cancellationToken = default);
-    Task<LabResultDto> SubmitLabResult(Guid orderId, SubmitLabResultRequest request, string ip, CancellationToken cancellationToken = default);
+    // Legacy entry points for the pre-v1 routes. They enforce the same ActorContext role,
+    // facility and consent rules as the canonical /api/v1 surface; admin-only audit routes
+    // remain protected by the controller role policy.
+    Task<EncounterDto> CreateEncounter(CreateEncounterRequest request, ActorContext actor, string ip, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<ClinicalEntryDto>> GetEntries(Guid encounterId, ActorContext actor, string ip, CancellationToken cancellationToken = default);
+    Task<ClinicalEntryDto> GetEntry(Guid entryId, ActorContext actor, string ip, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<AddendumDto>> GetAddenda(Guid entryId, ActorContext actor, string ip, CancellationToken cancellationToken = default);
+    Task<LabOrderDto> CancelLabOrder(Guid orderId, ActorContext actor, string ip, CancellationToken cancellationToken = default);
     Task<PagedResult<AuditLogDto>> GetAuditLogs(string? actor, string? action, string? resource, DateTimeOffset? from, DateTimeOffset? to, string? result, int page, int pageSize, CancellationToken cancellationToken = default);
     Task<AuditLogDto> GetAuditLog(Guid auditId, CancellationToken cancellationToken = default);
-    Task<PagedResult<RecordSearchResultDto>> SearchRecords(string? faydaId, Guid? encounterId, string? facilityId, string? authorId, string? recordType, DateTimeOffset? from, DateTimeOffset? to, int page, int pageSize, CancellationToken cancellationToken = default);
+    Task<PagedResult<RecordSearchResultDto>> SearchRecords(string? faydaId, Guid? encounterId, string? facilityId, string? authorId, string? recordType, DateTimeOffset? from, DateTimeOffset? to, int page, int pageSize, ActorContext actor, string ip, CancellationToken cancellationToken = default);
     Task<bool> VerifyAuditChain(CancellationToken cancellationToken = default);
 
     // Canonical /api/v1 surface (Dev 3). Every method takes the resolved ActorContext

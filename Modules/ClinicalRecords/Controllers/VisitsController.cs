@@ -2,6 +2,8 @@ using FydaHealth.Api.Common;
 using FydaHealth.Api.Modules.ClinicalRecords.DTOs;
 using FydaHealth.Api.Modules.Intake.DTOs;
 using FydaHealth.Api.Modules.ClinicalRecords.Services;
+using FaydHealth.Api.Shared.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace FydaHealth.Api.Modules.ClinicalRecords.Controllers;
@@ -10,6 +12,7 @@ namespace FydaHealth.Api.Modules.ClinicalRecords.Controllers;
 /// sealing, cross-facility patient history, and immutable attachments. There are
 /// deliberately no PUT/DELETE routes for clinical records (FR-403).</summary>
 [ApiController]
+[Authorize(Policy = AuthorizationPolicies.Staff)]
 [Route("api/v1")]
 public sealed class VisitsController(IClinicalRecordsService service) : ControllerBase
 {
@@ -27,7 +30,7 @@ public sealed class VisitsController(IClinicalRecordsService service) : Controll
     [ProducesResponseType(typeof(ApiResponse<ClinicalEntryDto>), StatusCodes.Status201Created)]
     public async Task<ActionResult<ApiResponse<ClinicalEntryDto>>> CreateEntry(Guid visitId, CreateClinicalEntryRequest request)
     {
-        var actor = ActorContext.FromHttp(HttpContext, request.AuthorId);
+        var actor = ActorContext.FromHttp(HttpContext);
         var entry = await service.CreateEntry(visitId, request, actor, Ip(), HttpContext.RequestAborted);
         return Created($"/api/v1/entries/{entry.EntryId}", ApiResponse<ClinicalEntryDto>.Ok(entry));
     }
@@ -37,7 +40,7 @@ public sealed class VisitsController(IClinicalRecordsService service) : Controll
     [ProducesResponseType(typeof(ApiResponse<AddendumDto>), StatusCodes.Status201Created)]
     public async Task<ActionResult<ApiResponse<AddendumDto>>> CreateAddendum(Guid entryId, CreateAddendumRequest request)
     {
-        var actor = ActorContext.FromHttp(HttpContext, request.AuthorId);
+        var actor = ActorContext.FromHttp(HttpContext);
         var addendum = await service.CreateAddendum(entryId, request, actor, Ip(), HttpContext.RequestAborted);
         return Created($"/api/v1/entries/{entryId}/addenda/{addendum.AddendumId}", ApiResponse<AddendumDto>.Ok(addendum));
     }
@@ -47,7 +50,7 @@ public sealed class VisitsController(IClinicalRecordsService service) : Controll
     public async Task<ActionResult<ApiResponse<VisitDto>>> SealVisit(Guid visitId, SealVisitRequest? request)
     {
         request ??= new SealVisitRequest();
-        var actor = ActorContext.FromHttp(HttpContext, request.SealedBy, request.AuthorId);
+        var actor = ActorContext.FromHttp(HttpContext);
         return Ok(ApiResponse<VisitDto>.Ok(await service.SealVisit(visitId, request, actor, Ip(), HttpContext.RequestAborted)));
     }
 
@@ -86,7 +89,7 @@ public sealed class VisitsController(IClinicalRecordsService service) : Controll
         using var stream = new MemoryStream();
         await file.CopyToAsync(stream, cancellationToken);
         var uploadedBy = form["uploadedBy"].FirstOrDefault();
-        var actor = ActorContext.FromHttp(HttpContext, uploadedBy);
+        var actor = ActorContext.FromHttp(HttpContext);
         var attachment = await service.AddAttachment(visitId, file.FileName, file.ContentType, stream.ToArray(), uploadedBy, actor, Ip(), cancellationToken);
         return Created($"/api/v1/attachments/{attachment.AttachmentId}", ApiResponse<AttachmentDto>.Ok(attachment));
     }

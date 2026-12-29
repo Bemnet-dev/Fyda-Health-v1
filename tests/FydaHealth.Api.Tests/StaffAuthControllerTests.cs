@@ -241,7 +241,7 @@ public sealed class StaffAuthControllerTests
     {
         var setup = await CreateSetupAsync();
         var session = await SignInAsync(setup.Controller);
-        setup.Staff.Roles = [AuthorizationRoles.Nurse];
+        setup.Membership.Roles = [AuthorizationRoles.Nurse];
 
         var result = await setup.Controller.Refresh(
             new StaffRefreshDTO { RefreshToken = session.RefreshToken! },
@@ -260,7 +260,7 @@ public sealed class StaffAuthControllerTests
     {
         var setup = await CreateSetupAsync();
         var session = await SignInAsync(setup.Controller);
-        setup.Staff.Roles = [AuthorizationRoles.Doctor, AuthorizationRoles.Nurse];
+        setup.Membership.Roles = [AuthorizationRoles.Doctor, AuthorizationRoles.Nurse];
 
         var result = await setup.Controller.Refresh(
             new StaffRefreshDTO { RefreshToken = session.RefreshToken! },
@@ -279,7 +279,7 @@ public sealed class StaffAuthControllerTests
     {
         var setup = await CreateSetupAsync([AuthorizationRoles.Doctor, AuthorizationRoles.Nurse]);
         var session = await SignInAsync(setup.Controller);
-        setup.Staff.Roles = [AuthorizationRoles.Doctor];
+        setup.Membership.Roles = [AuthorizationRoles.Doctor];
 
         var result = await setup.Controller.Refresh(
             new StaffRefreshDTO { RefreshToken = session.RefreshToken! },
@@ -298,7 +298,7 @@ public sealed class StaffAuthControllerTests
     {
         var setup = await CreateSetupAsync();
         var session = await SignInAsync(setup.Controller);
-        setup.Staff.FacilityId = Guid.Parse("99999999-9999-9999-9999-999999999999");
+        setup.Membership.FacilityId = Guid.Parse("99999999-9999-9999-9999-999999999999");
 
         var result = await setup.Controller.Refresh(
             new StaffRefreshDTO { RefreshToken = session.RefreshToken! },
@@ -370,13 +370,85 @@ public sealed class StaffAuthControllerTests
     }
 
     [Fact]
-    public async Task StaffStoreUpdateRevokesRefreshTokensOnDeactivationRoleOrFacilityChange()
+    public async Task StaffStoreUpdateRevokesRefreshTokensOnDeactivationRoleStatusOrFacilityChange()
     {
         await AssertStoreUpdateRevokesAsync(staff => staff.IsActive = false);
-        await AssertStoreUpdateRevokesAsync(staff => staff.Roles = [AuthorizationRoles.Nurse]);
-        await AssertStoreUpdateRevokesAsync(staff => staff.Roles = [AuthorizationRoles.Doctor, AuthorizationRoles.Nurse]);
-        await AssertStoreUpdateRevokesAsync(staff => staff.FacilityId = Guid.NewGuid());
+        await AssertStoreUpdateRevokesAsync(staff => staff.PasswordHash = "new-hash");
+        await AssertStoreUpdateRevokesAsync(staff => staff.Memberships[0].Roles = [AuthorizationRoles.Nurse]);
+        await AssertStoreUpdateRevokesAsync(staff => staff.Memberships[0].Roles = [AuthorizationRoles.Doctor, AuthorizationRoles.Nurse]);
+        await AssertStoreUpdateRevokesAsync(staff => staff.Memberships[0].FacilityId = Guid.NewGuid());
+        await AssertStoreUpdateRevokesAsync(staff => staff.Memberships[0].Status = StaffMembershipStatuses.Suspended);
     }
+
+    [Fact]
+    public async Task StoreMembershipChangeRevokesOnlyThatMembershipSession()
+    {
+        var options = new DbContextOptionsBuilder<IdentityDbContext>()
+            .UseInMemoryDatabase($"staff-store-scoped-tests-{Guid.NewGuid()}")
+            .Options;
+        await using var db = new IdentityDbContext(options);
+        var staff = new StaffUser
+        {
+            Id = Guid.NewGuid(),
+            FullName = "Dr. Multi",
+            PhoneNumber = "0911000098",
+            NormalizedPhone = "0911000098",
+            PasswordHash = "hash",
+            IsActive = true,
+            Memberships =
+            [
+                new StaffFacilityMembership
+                {
+                    FacilityId = FacilityId,
+                    Roles = [AuthorizationRoles.Doctor],
+                    Status = StaffMembershipStatuses.Active,
+                    CreatedAt = Now
+                },
+                new StaffFacilityMembership
+                {
+                    FacilityId = Guid.NewGuid(),
+                    Roles = [AuthorizationRoles.Pharmacist],
+                    Status = StaffMembershipStatuses.Active,
+                    CreatedAt = Now
+                }
+            ]
+        };
+        foreach (var membership in staff.Memberships)
+        {
+            membership.StaffUserId = staff.Id;
+        }
+
+        var tokenOne = NewToken(staff, staff.Memberships[0], Now);
+        var tokenTwo = NewToken(staff, staff.Memberships[1], Now);
+        db.StaffUsers.Add(staff);
+        db.StaffRefreshTokens.AddRange(tokenOne, tokenTwo);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        staff.Memberships[0].Status = StaffMembershipStatuses.Suspended;
+        var store = new PostgresStaffUserStore(db, new FixedTimeProvider(Now));
+        await store.UpdateAsync(staff);
+
+        var refreshed = await db.StaffRefreshTokens.AsNoTracking().ToListAsync();
+        Assert.NotNull(refreshed.Single(item => item.Id == tokenOne.Id).RevokedAt);
+        Assert.Null(refreshed.Single(item => item.Id == tokenTwo.Id).RevokedAt);
+    }
+
+    private static StaffRefreshToken NewToken(
+        StaffUser staff,
+        StaffFacilityMembership membership,
+        DateTimeOffset now) => new()
+        {
+            Id = Guid.NewGuid(),
+            StaffUserId = staff.Id,
+            MembershipIdSnapshot = membership.Id,
+            FamilyId = Guid.NewGuid(),
+            TokenHash = Guid.NewGuid().ToString("N"),
+            RolesSnapshot = membership.Roles.ToList(),
+            FacilityIdSnapshot = membership.FacilityId,
+            CreatedAt = now,
+            ExpiresAt = now.AddDays(7)
+        };
 
     private static async Task AssertStoreUpdateRevokesAsync(Action<StaffUser> change)
     {
@@ -389,26 +461,26 @@ public sealed class StaffAuthControllerTests
             Id = Guid.NewGuid(),
             FullName = "Dr. Test",
             PhoneNumber = "0911000099",
+            NormalizedPhone = "0911000099",
             PasswordHash = "hash",
-            Roles = [AuthorizationRoles.Doctor],
-            FacilityId = FacilityId,
-            IsActive = true
+            IsActive = true,
+            Memberships =
+            [
+                new StaffFacilityMembership
+                {
+                    FacilityId = FacilityId,
+                    Roles = [AuthorizationRoles.Doctor],
+                    Status = StaffMembershipStatuses.Active,
+                    CreatedAt = Now
+                }
+            ]
         };
-        var token = new StaffRefreshToken
-        {
-            Id = Guid.NewGuid(),
-            StaffUserId = staff.Id,
-            FamilyId = Guid.NewGuid(),
-            TokenHash = Guid.NewGuid().ToString("N"),
-            RolesSnapshot = staff.Roles.ToList(),
-            FacilityIdSnapshot = staff.FacilityId,
-            CreatedAt = Now,
-            ExpiresAt = Now.AddDays(7)
-        };
+        staff.Memberships[0].StaffUserId = staff.Id;
+        var token = NewToken(staff, staff.Memberships[0], Now);
         db.StaffUsers.Add(staff);
         db.StaffRefreshTokens.Add(token);
         await db.SaveChangesAsync();
-        db.Entry(staff).State = EntityState.Detached;
+        db.ChangeTracker.Clear();
 
         change(staff);
         var store = new PostgresStaffUserStore(db, new FixedTimeProvider(Now));
@@ -484,6 +556,245 @@ public sealed class StaffAuthControllerTests
         Assert.All(setup.RefreshTokens.Tokens, token => Assert.NotNull(token.RevokedAt));
     }
 
+    [Fact]
+    public async Task PasswordResetDoesNotIssueChallengeWithoutActiveMembership()
+    {
+        var setup = await CreateSetupAsync();
+        setup.Membership.Status = StaffMembershipStatuses.PendingVerification;
+
+        var requested = await setup.Controller.RequestPasswordReset(
+            new PasswordResetRequestDTO { PhoneNumber = setup.Staff.PhoneNumber },
+            CancellationToken.None);
+
+        var accepted = Assert.IsType<AcceptedResult>(requested);
+        Assert.Null(accepted.Value);
+    }
+
+    [Fact]
+    public async Task MultiFacilityLoginListsFacilitiesAndMfaBindsSelectedMembership()
+    {
+        var setup = await CreateMultiFacilitySetupAsync();
+        var login = await setup.Controller.Login(
+            new LoginDTO { PhoneNumber = setup.Staff.PhoneNumber, Password = "Passw0rd!" },
+            CancellationToken.None);
+        var challenge = Assert.IsType<MfaChallengeResponseDTO>(
+            Assert.IsType<OkObjectResult>(login.Result).Value);
+
+        Assert.Equal(2, challenge.Facilities.Count);
+        Assert.True(challenge.RequiresFacilitySelection);
+
+        var missingChoice = await setup.Controller.VerifyMfa(
+            new StaffMfaDTO { ChallengeId = challenge.ChallengeId, Code = "123456" },
+            CancellationToken.None);
+        var problem = Assert.IsType<ObjectResult>(missingChoice.Result);
+        Assert.Equal(400, problem.StatusCode);
+
+        var secondLogin = await setup.Controller.Login(
+            new LoginDTO { PhoneNumber = setup.Staff.PhoneNumber, Password = "Passw0rd!" },
+            CancellationToken.None);
+        var secondChallenge = Assert.IsType<MfaChallengeResponseDTO>(
+            Assert.IsType<OkObjectResult>(secondLogin.Result).Value);
+        var selectedMembership = setup.Memberships[1];
+        var mfa = await setup.Controller.VerifyMfa(
+            new StaffMfaDTO
+            {
+                ChallengeId = secondChallenge.ChallengeId,
+                Code = "123456",
+                FacilityId = selectedMembership.FacilityId
+            },
+            CancellationToken.None);
+        var session = Assert.IsType<AuthTokenResponseDTO>(
+            Assert.IsType<OkObjectResult>(mfa.Result).Value);
+
+        Assert.Equal(selectedMembership.FacilityId, session.FacilityId);
+        Assert.Equal("Test Pharmacy", session.FacilityName);
+        Assert.Equal("Pharmacy", session.FacilityType);
+        Assert.Equal(new[] { AuthorizationRoles.Pharmacist }, session.Roles);
+        var jwt = new JwtSecurityTokenHandler { MapInboundClaims = false }.ReadJwtToken(session.AccessToken);
+        Assert.Equal(selectedMembership.FacilityId.ToString(), jwt.Claims.Single(claim => claim.Type == "facility_id").Value);
+        Assert.Equal(selectedMembership.Id.ToString(), jwt.Claims.Single(claim => claim.Type == "membership_id").Value);
+        Assert.Equal(
+            new[] { AuthorizationRoles.Pharmacist },
+            jwt.Claims.Where(claim => claim.Type == "role").Select(claim => claim.Value).ToArray());
+
+        var refreshRecord = Assert.Single(setup.RefreshTokens.Tokens);
+        Assert.Equal(selectedMembership.Id, refreshRecord.MembershipIdSnapshot);
+
+        setup.Clock.Advance(TimeSpan.FromMinutes(1));
+        var rotated = await setup.Controller.Refresh(
+            new StaffRefreshDTO { RefreshToken = session.RefreshToken! },
+            CancellationToken.None);
+        var next = Assert.IsType<AuthTokenResponseDTO>(
+            Assert.IsType<OkObjectResult>(rotated.Result).Value);
+        Assert.Equal(selectedMembership.FacilityId, next.FacilityId);
+        Assert.Equal("Pharmacy", next.FacilityType);
+        Assert.Equal(new[] { AuthorizationRoles.Pharmacist }, next.Roles);
+    }
+
+    [Fact]
+    public async Task RefreshRejectsSuspendedMembershipAndRevokesOnlyThatMembershipSession()
+    {
+        var setup = await CreateMultiFacilitySetupAsync();
+        var first = await SignInMultiAsync(setup.Controller, setup.Memberships[0].FacilityId);
+        var second = await SignInMultiAsync(setup.Controller, setup.Memberships[1].FacilityId);
+
+        setup.Memberships[0].Status = StaffMembershipStatuses.Suspended;
+        var denied = await setup.Controller.Refresh(
+            new StaffRefreshDTO { RefreshToken = first.RefreshToken! },
+            CancellationToken.None);
+
+        Assert.IsType<UnauthorizedResult>(denied.Result);
+        var firstRecord = setup.RefreshTokens.Tokens.Single(token => token.RawToken == first.RefreshToken);
+        var secondRecord = setup.RefreshTokens.Tokens.Single(token => token.RawToken == second.RefreshToken);
+        Assert.NotNull(firstRecord.RevokedAt);
+        Assert.Null(secondRecord.RevokedAt);
+
+        var allowed = await setup.Controller.Refresh(
+            new StaffRefreshDTO { RefreshToken = second.RefreshToken! },
+            CancellationToken.None);
+        var next = Assert.IsType<AuthTokenResponseDTO>(
+            Assert.IsType<OkObjectResult>(allowed.Result).Value);
+        Assert.Equal(setup.Memberships[1].FacilityId, next.FacilityId);
+        Assert.Equal(new[] { AuthorizationRoles.Pharmacist }, next.Roles);
+    }
+
+    [Fact]
+    public async Task RefreshRejectsSuspendedFacilityAndRevokesFacilityTokens()
+    {
+        var setup = await CreateSetupAsync();
+        var session = await SignInAsync(setup.Controller);
+        setup.Facilities.SetStatus(FacilityId, "Suspended");
+
+        var denied = await setup.Controller.Refresh(
+            new StaffRefreshDTO { RefreshToken = session.RefreshToken! },
+            CancellationToken.None);
+
+        Assert.IsType<UnauthorizedResult>(denied.Result);
+        Assert.All(setup.RefreshTokens.Tokens, token => Assert.NotNull(token.RevokedAt));
+    }
+
+    [Fact]
+    public async Task InviteAcceptSetsOwnPasswordOnceAndThenRequiresMfa()
+    {
+        var setup = await CreateSetupAsync();
+        var inviteCode = "INVITE-CODE-1234";
+        setup.Staff.PasswordHash = string.Empty;
+        setup.Staff.InviteCodeHash = StaffOnboarding.HashSecret(inviteCode);
+        setup.Staff.InviteExpiresAt = Now.Add(StaffOnboarding.InviteLifetime);
+
+        var badCode = await setup.Controller.AcceptInvite(
+            new StaffInviteAcceptDTO
+            {
+                PhoneNumber = setup.Staff.PhoneNumber,
+                InviteCode = "WRONG-CODE",
+                NewPassword = "NewPassw0rd!"
+            },
+            CancellationToken.None);
+        Assert.Equal(400, Assert.IsType<ObjectResult>(badCode).StatusCode);
+
+        var accepted = await setup.Controller.AcceptInvite(
+            new StaffInviteAcceptDTO
+            {
+                PhoneNumber = setup.Staff.PhoneNumber,
+                InviteCode = inviteCode,
+                NewPassword = "NewPassw0rd!"
+            },
+            CancellationToken.None);
+        Assert.IsType<NoContentResult>(accepted);
+        Assert.Null(setup.Staff.InviteCodeHash);
+        Assert.Equal(Now, setup.Staff.InviteConsumedAt);
+        Assert.True(new PasswordHasher().Verify("NewPassw0rd!", setup.Staff.PasswordHash));
+
+        var reused = await setup.Controller.AcceptInvite(
+            new StaffInviteAcceptDTO
+            {
+                PhoneNumber = setup.Staff.PhoneNumber,
+                InviteCode = inviteCode,
+                NewPassword = "AnotherPassw0rd!"
+            },
+            CancellationToken.None);
+        Assert.Equal(400, Assert.IsType<ObjectResult>(reused).StatusCode);
+
+        var login = await setup.Controller.Login(
+            new LoginDTO { PhoneNumber = setup.Staff.PhoneNumber, Password = "NewPassw0rd!" },
+            CancellationToken.None);
+        var challenge = Assert.IsType<MfaChallengeResponseDTO>(
+            Assert.IsType<OkObjectResult>(login.Result).Value);
+        var mfa = await setup.Controller.VerifyMfa(
+            new StaffMfaDTO { ChallengeId = challenge.ChallengeId, Code = "123456" },
+            CancellationToken.None);
+        Assert.IsType<AuthTokenResponseDTO>(Assert.IsType<OkObjectResult>(mfa.Result).Value);
+    }
+
+    [Fact]
+    public async Task TemporaryPasswordMustBeChangedBeforeLoginAndIsSingleUse()
+    {
+        var setup = await CreateSetupAsync();
+        const string temporaryPassword = "Temp!Password9";
+        setup.Staff.PasswordHash = new PasswordHasher().Hash(temporaryPassword);
+        setup.Staff.MustChangePassword = true;
+        setup.Staff.TemporaryPasswordExpiresAt = Now.Add(StaffOnboarding.TemporaryPasswordLifetime);
+
+        var blockedLogin = await setup.Controller.Login(
+            new LoginDTO { PhoneNumber = setup.Staff.PhoneNumber, Password = temporaryPassword },
+            CancellationToken.None);
+        Assert.Equal(403, Assert.IsType<ObjectResult>(blockedLogin.Result).StatusCode);
+
+        var changed = await setup.Controller.ChangeTemporaryPassword(
+            new TemporaryPasswordChangeDTO
+            {
+                PhoneNumber = setup.Staff.PhoneNumber,
+                TemporaryPassword = temporaryPassword,
+                NewPassword = "NewPassw0rd!"
+            },
+            CancellationToken.None);
+        Assert.IsType<NoContentResult>(changed);
+        Assert.False(setup.Staff.MustChangePassword);
+        Assert.Null(setup.Staff.TemporaryPasswordExpiresAt);
+
+        var reused = await setup.Controller.ChangeTemporaryPassword(
+            new TemporaryPasswordChangeDTO
+            {
+                PhoneNumber = setup.Staff.PhoneNumber,
+                TemporaryPassword = temporaryPassword,
+                NewPassword = "AnotherPassw0rd!"
+            },
+            CancellationToken.None);
+        Assert.IsType<UnauthorizedResult>(reused);
+
+        var login = await setup.Controller.Login(
+            new LoginDTO { PhoneNumber = setup.Staff.PhoneNumber, Password = "NewPassw0rd!" },
+            CancellationToken.None);
+        Assert.IsType<MfaChallengeResponseDTO>(
+            Assert.IsType<OkObjectResult>(login.Result).Value);
+    }
+
+    [Fact]
+    public async Task TemporaryPasswordExpiresAfterTwentyFourHours()
+    {
+        var setup = await CreateSetupAsync();
+        const string temporaryPassword = "Temp!Password9";
+        setup.Staff.PasswordHash = new PasswordHasher().Hash(temporaryPassword);
+        setup.Staff.MustChangePassword = true;
+        setup.Staff.TemporaryPasswordExpiresAt = Now.Add(StaffOnboarding.TemporaryPasswordLifetime);
+        setup.Clock.Advance(StaffOnboarding.TemporaryPasswordLifetime.Add(TimeSpan.FromSeconds(1)));
+
+        var login = await setup.Controller.Login(
+            new LoginDTO { PhoneNumber = setup.Staff.PhoneNumber, Password = temporaryPassword },
+            CancellationToken.None);
+        Assert.IsType<UnauthorizedResult>(login.Result);
+
+        var change = await setup.Controller.ChangeTemporaryPassword(
+            new TemporaryPasswordChangeDTO
+            {
+                PhoneNumber = setup.Staff.PhoneNumber,
+                TemporaryPassword = temporaryPassword,
+                NewPassword = "NewPassw0rd!"
+            },
+            CancellationToken.None);
+        Assert.IsType<UnauthorizedResult>(change);
+    }
+
     private static ClaimsPrincipal ValidateToken(string accessToken)
     {
         var handler = new JwtSecurityTokenHandler { MapInboundClaims = false };
@@ -519,22 +830,104 @@ public sealed class StaffAuthControllerTests
         return Assert.IsType<AuthTokenResponseDTO>(Assert.IsType<OkObjectResult>(mfa.Result).Value);
     }
 
-    private static async Task<Setup> CreateSetupAsync(
-        IReadOnlyList<string>? roles = null,
-        string facilityType = "Hospital")
+    private static async Task<AuthTokenResponseDTO> SignInMultiAsync(
+        StaffAuthController controller,
+        Guid facilityId)
+    {
+        var login = await controller.Login(
+            new LoginDTO { PhoneNumber = "0911000001", Password = "Passw0rd!" },
+            CancellationToken.None);
+        var challenge = Assert.IsType<MfaChallengeResponseDTO>(
+            Assert.IsType<OkObjectResult>(login.Result).Value);
+        var mfa = await controller.VerifyMfa(
+            new StaffMfaDTO
+            {
+                ChallengeId = challenge.ChallengeId,
+                Code = "123456",
+                FacilityId = facilityId
+            },
+            CancellationToken.None);
+        return Assert.IsType<AuthTokenResponseDTO>(Assert.IsType<OkObjectResult>(mfa.Result).Value);
+    }
+
+    private static async Task<MultiSetup> CreateMultiFacilitySetupAsync()
     {
         var clock = new MutableTimeProvider(Now);
         var staffStore = new InMemoryStaffUserStore();
+        var pharmacyFacilityId = Guid.Parse("44444444-4444-4444-4444-444444444444");
+        var first = new StaffFacilityMembership
+        {
+            FacilityId = FacilityId,
+            Roles = [AuthorizationRoles.Doctor],
+            Status = StaffMembershipStatuses.Active,
+            CreatedAt = Now
+        };
+        var second = new StaffFacilityMembership
+        {
+            FacilityId = pharmacyFacilityId,
+            Roles = [AuthorizationRoles.Pharmacist],
+            Status = StaffMembershipStatuses.Active,
+            CreatedAt = Now
+        };
         var staff = new StaffUser
         {
             Id = Guid.Parse("33333333-3333-3333-3333-333333333333"),
             FullName = "Dr. Selam Tesfaye",
             PhoneNumber = "0911000001",
             PasswordHash = new PasswordHasher().Hash("Passw0rd!"),
-            Roles = (roles ?? [AuthorizationRoles.Doctor]).ToList(),
-            FacilityId = FacilityId,
-            IsActive = true
+            IsActive = true,
+            Memberships = [first, second]
         };
+        first.StaffUserId = staff.Id;
+        second.StaffUserId = staff.Id;
+        await staffStore.AddAsync(staff);
+
+        var options = Options.Create(new JwtOptions
+        {
+            Issuer = "FydaHealth.Api",
+            Audience = "FydaHealth.Client",
+            SigningKey = "unit-test-signing-key-that-is-at-least-32-bytes-long"
+        });
+        var refreshTokens = new InMemoryStaffRefreshTokenService(clock);
+        var facilities = new InMemoryFacilityDirectory(
+            new FacilitySummary(FacilityId, "Test Facility", "Hospital", "Verified"),
+            new FacilitySummary(pharmacyFacilityId, "Test Pharmacy", "Pharmacy", "Verified"));
+        var audit = new InMemoryAuditLogger(NullLogger<InMemoryAuditLogger>.Instance);
+        var controller = new StaffAuthController(
+            staffStore,
+            new PasswordHasher(),
+            new InMemoryOtpService(new NullNotificationSender(), clock, () => "123456"),
+            new TokenService(options, clock),
+            refreshTokens,
+            facilities,
+            audit,
+            clock);
+        return new MultiSetup(clock, staff, [first, second], refreshTokens, facilities, audit, controller);
+    }
+
+    private static async Task<Setup> CreateSetupAsync(
+        IReadOnlyList<string>? roles = null,
+        string facilityType = "Hospital")
+    {
+        var clock = new MutableTimeProvider(Now);
+        var staffStore = new InMemoryStaffUserStore();
+        var membership = new StaffFacilityMembership
+        {
+            FacilityId = FacilityId,
+            Roles = (roles ?? [AuthorizationRoles.Doctor]).ToList(),
+            Status = StaffMembershipStatuses.Active,
+            CreatedAt = Now
+        };
+        var staff = new StaffUser
+        {
+            Id = Guid.Parse("33333333-3333-3333-3333-333333333333"),
+            FullName = "Dr. Selam Tesfaye",
+            PhoneNumber = "0911000001",
+            PasswordHash = new PasswordHasher().Hash("Passw0rd!"),
+            IsActive = true,
+            Memberships = [membership]
+        };
+        membership.StaffUserId = staff.Id;
         await staffStore.AddAsync(staff);
 
         var options = Options.Create(new JwtOptions
@@ -559,12 +952,23 @@ public sealed class StaffAuthControllerTests
             facilities,
             audit,
             clock);
-        return new Setup(clock, staff, refreshTokens, facilities, audit, controller);
+        return new Setup(clock, staff, membership, refreshTokens, facilities, audit, controller, staffStore);
     }
 
     private sealed record Setup(
         MutableTimeProvider Clock,
         StaffUser Staff,
+        StaffFacilityMembership Membership,
+        InMemoryStaffRefreshTokenService RefreshTokens,
+        InMemoryFacilityDirectory Facilities,
+        InMemoryAuditLogger Audit,
+        StaffAuthController Controller,
+        InMemoryStaffUserStore StaffStore);
+
+    private sealed record MultiSetup(
+        MutableTimeProvider Clock,
+        StaffUser Staff,
+        IReadOnlyList<StaffFacilityMembership> Memberships,
         InMemoryStaffRefreshTokenService RefreshTokens,
         InMemoryFacilityDirectory Facilities,
         InMemoryAuditLogger Audit,
@@ -587,6 +991,8 @@ public sealed class StaffAuthControllerTests
     private sealed class NullNotificationSender : INotificationSender
     {
         public Task SendOtpAsync(string phoneNumber, string code, string purpose, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task SendStaffInviteAsync(string phoneNumber, string inviteCode, DateTimeOffset expiresAt, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
         public Task SendConsentReceiptAsync(Guid patientId, Guid facilityId, string purpose, DateTimeOffset expiresAt, bool revoked, CancellationToken cancellationToken = default) => Task.CompletedTask;
 

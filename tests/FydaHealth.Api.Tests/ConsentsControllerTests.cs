@@ -47,6 +47,91 @@ public sealed class ConsentsControllerTests
         Assert.Equal(ConsentStatus.Revoked, grants[2].Status);
     }
 
+    [Fact]
+    public async Task EmergencyAccessRequiresActiveMembershipAtFacility()
+    {
+        var patient = new Patient
+        {
+            Id = Guid.NewGuid(),
+            FaydaId = "3078213602903794",
+            FullName = "Almaz Bekele",
+            DateOfBirth = new DateOnly(1990, 1, 1),
+            Sex = "F",
+            Phone = "0911223344",
+            Region = "Addis Ababa"
+        };
+        var patients = new InMemoryPatientStore();
+        await patients.AddAsync(patient);
+        var grants = new InMemoryConsentGrantStore();
+        var staffStore = new InMemoryStaffUserStore();
+        var staff = new StaffUser
+        {
+            Id = Guid.NewGuid(),
+            FullName = "Dr. Test Staff",
+            PhoneNumber = "0911000099",
+            PasswordHash = "test-hash",
+            IsActive = true
+        };
+        var membership = new StaffFacilityMembership
+        {
+            StaffUserId = staff.Id,
+            FacilityId = FacilityId,
+            Roles = [FaydHealth.Api.Shared.Authorization.AuthorizationRoles.Doctor],
+            Status = StaffMembershipStatuses.Active
+        };
+        staff.Memberships.Add(membership);
+        await staffStore.AddAsync(staff);
+        var controller = CreateStaffController(grants, patients, staffStore, staff.Id, FacilityId);
+        var request = new EmergencyConsentRequestDTO
+        {
+            FaydaId = patient.FaydaId,
+            Purpose = "Emergency care",
+            Scope = ConsentScope.Encounter,
+            Reason = "Unconscious patient requires immediate treatment"
+        };
+
+        var allowed = await controller.EmergencyAccess(request, CancellationToken.None);
+        Assert.IsType<OkObjectResult>(allowed.Result);
+        Assert.Single(await grants.ListActiveForPatientAsync(patient.Id, Now));
+
+        membership.Status = StaffMembershipStatuses.Suspended;
+        await staffStore.UpdateAsync(staff);
+        var denied = await controller.EmergencyAccess(request, CancellationToken.None);
+        Assert.IsType<ForbidResult>(denied.Result);
+    }
+
+    private static ConsentsController CreateStaffController(
+        IConsentGrantStore grants,
+        IPatientStore patients,
+        IStaffUserStore staffStore,
+        Guid staffId,
+        Guid facilityId)
+    {
+        var timeProvider = new FixedTimeProvider(Now);
+        var controller = new ConsentsController(
+            grants,
+            patients,
+            staffStore,
+            new ConsentGrantChecker(grants, timeProvider),
+            new InMemoryAuditLogger(NullLogger<InMemoryAuditLogger>.Instance),
+            new LoggingNotificationSender(NullLogger<LoggingNotificationSender>.Instance),
+            Options.Create(new ConsentOptions()),
+            timeProvider);
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(
+                [
+                    new Claim("sub", staffId.ToString()),
+                    new Claim("role", FaydHealth.Api.Shared.Authorization.AuthorizationRoles.Doctor),
+                    new Claim("facility_id", facilityId.ToString())
+                ], "Test"))
+            }
+        };
+        return controller;
+    }
+
     private static ConsentGrant CreateGrant(
         Guid patientId,
         DateTimeOffset expiresAt,

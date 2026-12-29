@@ -1,4 +1,3 @@
-using System.Text;
 using FydaHealth.Api.Common;
 using FydaHealth.Api.Data;
 using FydaHealth.Api.Modules.Administration.Models;
@@ -19,119 +18,24 @@ using FaydHealth.Api.Shared.Notifications;
 using FydaHealth.Api.Modules.Audit.Services;
 using FydaHealth.Api.Modules.Notifications.Services;
 using FydaHealth.Api.Modules.PatientPortal.Services;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
-using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Logging.AddFilter<Microsoft.Extensions.Logging.EventLog.EventLogLoggerProvider>(null, LogLevel.None);
 
-var jwtIssuer = builder.Configuration["Jwt:Issuer"];
-var jwtAudience = builder.Configuration["Jwt:Audience"];
-var jwtSigningKey = builder.Configuration["Jwt:SigningKey"];
-if (string.IsNullOrWhiteSpace(jwtIssuer) ||
-    string.IsNullOrWhiteSpace(jwtAudience) ||
-    string.IsNullOrWhiteSpace(jwtSigningKey) ||
-    Encoding.UTF8.GetByteCount(jwtSigningKey) < 32)
-{
-    throw new InvalidOperationException("Configure Jwt:Issuer, Jwt:Audience, and a Jwt:SigningKey of at least 32 bytes using environment variables or user secrets.");
-}
-
 builder.Services.AddControllers()
     .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter()));
 
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddOptions<JwtOptions>()
-    .Bind(builder.Configuration.GetSection(JwtOptions.SectionName))
-    .ValidateDataAnnotations()
-    .ValidateOnStart();
 builder.Services.AddOptions<ConsentOptions>()
     .Bind(builder.Configuration.GetSection(ConsentOptions.SectionName))
     .ValidateDataAnnotations()
     .ValidateOnStart();
-
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
-    {
-        options.MapInboundClaims = false;
-        options.TokenValidationParameters = new TokenValidationParameters
-        {
-            ValidateIssuer = true,
-            ValidIssuer = jwtIssuer,
-            ValidateAudience = true,
-            ValidAudience = jwtAudience,
-            ValidateIssuerSigningKey = true,
-            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSigningKey)),
-            ValidateLifetime = true,
-            RequireExpirationTime = true,
-            ClockSkew = TimeSpan.FromMinutes(1),
-            NameClaimType = "sub",
-            RoleClaimType = "role"
-        };
-        options.Events = new JwtBearerEvents
-        {
-            OnTokenValidated = context =>
-            {
-                if (string.Equals(
-                        context.Principal?.FindFirst("token_type")?.Value,
-                        "refresh",
-                        StringComparison.Ordinal))
-                {
-                    context.Fail("Refresh tokens cannot be used as access tokens.");
-                }
-
-                return Task.CompletedTask;
-            }
-        };
-    });
-
-builder.Services.AddAuthorization(options =>
-{
-    options.AddPolicy(AuthorizationPolicies.Staff, policy => policy
-        .RequireAuthenticatedUser()
-        .RequireRole(AuthorizationRoles.Staff));
-    options.AddPolicy(AuthorizationPolicies.Patient, policy => policy
-        .RequireAuthenticatedUser()
-        .RequireRole(AuthorizationRoles.Patient));
-
-    // Pharmacy module permission policies (registered here because the module's
-    // route attributes reference them by name).
-    options.AddPolicy(PharmServices.PharmacyPermissions.DrugsRead, policy => policy
-        .RequireAuthenticatedUser()
-        .RequireRole(AuthorizationRoles.Doctor, AuthorizationRoles.Pharmacist, AuthorizationRoles.Admin));
-    options.AddPolicy(PharmServices.PharmacyPermissions.DrugsManage, policy => policy
-        .RequireAuthenticatedUser()
-        .RequireRole(AuthorizationRoles.Admin));
-    options.AddPolicy(PharmServices.PharmacyPermissions.DrugsStock, policy => policy
-        .RequireAuthenticatedUser()
-        .RequireRole(AuthorizationRoles.Pharmacist, AuthorizationRoles.Admin));
-
-    // Prescription module permission policies (route attributes reference them by name).
-    options.AddPolicy(RxServices.PrescriptionPermissions.PrescriptionsWrite, policy => policy
-        .RequireAuthenticatedUser()
-        .RequireRole(AuthorizationRoles.Doctor));
-    options.AddPolicy(RxServices.PrescriptionPermissions.PrescriptionsRead, policy => policy
-        .RequireAuthenticatedUser()
-        .RequireRole(AuthorizationRoles.Doctor, AuthorizationRoles.Pharmacist));
-    options.AddPolicy(RxServices.PrescriptionPermissions.PrescriptionsCancel, policy => policy
-        .RequireAuthenticatedUser()
-        .RequireRole(AuthorizationRoles.Doctor));
-    options.AddPolicy(RxServices.PrescriptionPermissions.WorklistRead, policy => policy
-        .RequireAuthenticatedUser()
-        .RequireRole(AuthorizationRoles.Pharmacist));
-    options.AddPolicy(RxServices.PrescriptionPermissions.DispenseCreate, policy => policy
-        .RequireAuthenticatedUser()
-        .RequireRole(AuthorizationRoles.Pharmacist));
-    options.AddPolicy(RxServices.PrescriptionPermissions.DispenseRead, policy => policy
-        .RequireAuthenticatedUser()
-        .RequireRole(AuthorizationRoles.Pharmacist, AuthorizationRoles.Doctor));
-    options.AddPolicy(RxServices.PrescriptionPermissions.ScheduleWrite, policy => policy
-        .RequireAuthenticatedUser()
-        .RequireRole(AuthorizationRoles.Pharmacist, AuthorizationRoles.Doctor));
-});
+builder.Services.AddFydaHealthAuthentication(builder.Configuration);
+builder.Services.AddFydaHealthAuthorization();
 
 builder.Services.AddSwaggerGen(options =>
 {
@@ -303,7 +207,11 @@ if (app.Environment.IsDevelopment())
     var staffUsers = scope.ServiceProvider.GetRequiredService<IStaffUserStore>();
     var demoPatient = await identityPatients.FindByFaydaIdAsync("3078213602903794");
     var demoDoctor = (await staffUsers.ListAsync()).FirstOrDefault(user =>
-        AuthorizationRoles.NormalizeStaffRoles(user.Roles).Contains(AuthorizationRoles.Doctor));
+        user.IsActive &&
+        user.Memberships.Any(membership =>
+            membership.FacilityId == DevelopmentDataSeeder.FacilityId &&
+            membership.Status == FaydHealth.Api.Modules.IdentityConsent.Models.StaffMembershipStatuses.Active &&
+            AuthorizationRoles.NormalizeStaffRoles(membership.Roles).Contains(AuthorizationRoles.Doctor)));
     var warfarin = await pharmacyDb.Drugs.FirstOrDefaultAsync(drug => drug.Name == "Warfarin");
     var paracetamol = await pharmacyDb.Drugs.FirstOrDefaultAsync(drug => drug.Name == "Paracetamol");
     if (demoPatient is not null && demoDoctor is not null && warfarin is not null && paracetamol is not null)
@@ -337,3 +245,5 @@ app.MapGet("/health", () => Results.Json(new { status = "ok" }));
 app.MapControllers();
 
 app.Run();
+
+public partial class Program;

@@ -265,7 +265,8 @@ public sealed class IntegrationWiringTests
                     User = new ClaimsPrincipal(new ClaimsIdentity(
                     [
                         new Claim("sub", staff.Id.ToString()),
-                        new Claim("role", AuthorizationRoles.Doctor)
+                        new Claim("role", AuthorizationRoles.Doctor),
+                        new Claim("facility_id", FacilityId.ToString())
                     ], "Test"))
                 }
             }
@@ -283,16 +284,27 @@ public sealed class IntegrationWiringTests
         Assert.IsType<ForbidResult>(forged.Result);
     }
 
-    private static StaffUser Staff(Guid facilityId) => new()
+    private static StaffUser Staff(Guid facilityId)
     {
-        Id = Guid.NewGuid(),
-        FullName = "Dr. Selam Tesfaye",
-        PhoneNumber = "0911000001",
-        NormalizedPhone = "0911000001",
-        PasswordHash = "test-hash",
-        Roles = [AuthorizationRoles.Doctor],
-        FacilityId = facilityId
-    };
+        var staff = new StaffUser
+        {
+            Id = Guid.NewGuid(),
+            FullName = "Dr. Selam Tesfaye",
+            PhoneNumber = "0911000001",
+            NormalizedPhone = "0911000001",
+            PasswordHash = "test-hash",
+            IsActive = true
+        };
+        var membership = new StaffFacilityMembership
+        {
+            StaffUserId = staff.Id,
+            FacilityId = facilityId,
+            Roles = [AuthorizationRoles.Doctor],
+            Status = StaffMembershipStatuses.Active
+        };
+        staff.Memberships.Add(membership);
+        return staff;
+    }
 
     private static ConsentGrant Grant(Guid patientId, Guid facilityId, ConsentScope scope, DateTimeOffset expiresAt) => new()
     {

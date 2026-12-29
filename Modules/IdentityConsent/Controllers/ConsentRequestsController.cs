@@ -17,10 +17,12 @@ using Microsoft.Extensions.Options;
 namespace FaydHealth.Api.Modules.IdentityConsent.Controllers;
 
 [ApiController]
+[Authorize]
 [Route("api/v1/consents/requests")]
 public sealed class ConsentRequestsController(
     IConsentRequestStore requestStore,
     IConsentGrantStore grantStore,
+    IStaffUserStore staffUserStore,
     IFaydaClient faydaClient,
     IPatientIdentityResolver patientIdentityResolver,
     IFacilityDirectory facilityDirectory,
@@ -42,6 +44,12 @@ public sealed class ConsentRequestsController(
         var staffId = User.GetUserId();
         var facilityId = User.GetFacilityId();
         if (staffId is null || facilityId is null)
+        {
+            return Forbid();
+        }
+
+        var staff = await staffUserStore.GetAsync(staffId.Value, cancellationToken);
+        if (!StaffMembershipAuthorization.HasActiveMembership(staff, facilityId.Value))
         {
             return Forbid();
         }

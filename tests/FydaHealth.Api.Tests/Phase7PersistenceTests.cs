@@ -234,6 +234,9 @@ public sealed class Phase7PersistenceTests
         public Task SendOtpAsync(string phoneNumber, string code, string purpose, CancellationToken cancellationToken = default)
             => Task.CompletedTask;
 
+        public Task SendStaffInviteAsync(string phoneNumber, string inviteCode, DateTimeOffset expiresAt, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+
         public Task SendConsentReceiptAsync(
             Guid patientId,
             Guid facilityId,

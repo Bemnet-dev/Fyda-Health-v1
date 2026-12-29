@@ -1,11 +1,14 @@
 using FydaHealth.Api.Data;
 using FydaHealth.Api.Modules.Facilities.DTOs;
 using FydaHealth.Api.Modules.Facilities.Models;
+using FaydHealth.Api.Modules.IdentityConsent.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace FydaHealth.Api.Modules.Facilities.Services;
 
-public class FacilityService(AppDbContext db) : IFacilityService
+public class FacilityService(
+    AppDbContext db,
+    IStaffRefreshTokenService? refreshTokenService = null) : IFacilityService
 {
     public async Task<(FacilityDto? Facility, string? Error)> RegisterFacilityAsync(CreateFacilityRequest request, CancellationToken cancellationToken = default)
     {
@@ -80,6 +83,10 @@ public class FacilityService(AppDbContext db) : IFacilityService
 
         facility.Status = newStatus;
         await db.SaveChangesAsync(cancellationToken);
+        if (newStatus == "Suspended" && refreshTokenService is not null)
+        {
+            await refreshTokenService.RevokeAllForFacilityAsync(facilityId, cancellationToken);
+        }
         return (MapToDto(facility), null);
     }
     public async Task<IReadOnlyList<FacilityDto>> GetAllFacilitiesAsync(CancellationToken cancellationToken = default)
@@ -107,6 +114,10 @@ public class FacilityService(AppDbContext db) : IFacilityService
 
         facility.Status = "Suspended";
         await db.SaveChangesAsync(cancellationToken);
+        if (refreshTokenService is not null)
+        {
+            await refreshTokenService.RevokeAllForFacilityAsync(facilityId, cancellationToken);
+        }
         return (MapToDto(facility), null);
     }
 

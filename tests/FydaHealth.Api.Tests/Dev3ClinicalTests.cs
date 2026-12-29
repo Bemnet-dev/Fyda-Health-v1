@@ -198,7 +198,7 @@ public sealed class Dev3ClinicalTests
 
         var secondOrder = await service.CreateLabOrder(visit.VisitId,
             new CreateLabOrderRequest { DoctorId = "doctor-1", Test = "Urinalysis" }, Doctor("doctor-1", Facility1), Ip);
-        var cancelled = await service.CancelLabOrder(secondOrder.OrderId, "doctor-1", Ip);
+        var cancelled = await service.CancelLabOrder(secondOrder.OrderId, Doctor("doctor-1", Facility1), Ip);
         Assert.Equal(LabOrderStatus.Cancelled, cancelled.Status);
         Assert.Equal(2, (await sut.LabFactory.AllAsync<LabOrder>()).Count);
         Assert.Equal(409, (await Assert.ThrowsAsync<ClinicalRecordException>(() => service.SubmitLabResult(secondOrder.OrderId,

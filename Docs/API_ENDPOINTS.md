@@ -24,34 +24,38 @@ Conventions (from the endpoint list):
 
 ## Actor, role, facility and consent (Dev 1/2 integration seam)
 
-Dev 1 (identity/consent) and Dev 2 (staff/facilities) are not merged into this branch,
-so the caller is resolved per request in `Common/ActorContext.cs`, in this order:
-
-1. JWT claims when a principal exists (`sub`, `role`, `facility_id`, …).
-2. Dev headers: `X-Actor-Id` (or `X-User-Id`/`X-Staff-Id`/`X-Doctor-Id`/…), `X-Role`,
-   `X-Facility-Id`, `X-Consent` (`true`/`false`), `X-Otp-Verified` (`true`/`false`).
-3. Identity/consent fields in the request body (`authorId`, `doctorId`, `nurseId`,
-   `technicianId`, `consentGranted` (nullable), `otpVerified` (nullable), `otpCode`).
+Caller identity, roles, facility, and token-level consent/OTP claims are resolved only
+from validated JWT claims in `Common/ActorContext.cs` (`sub`, `role`, `facility_id`,
+`facilityId`/`facility`, optional `consent`, optional `otp_verified`). Spoofable
+`X-Actor-Id` / `X-Role` / `X-Facility-Id` / `X-Consent` / `X-Otp-Verified` headers and
+request-body actor IDs are ignored in every environment. Request-body actor fields are
+stored only as display/fallback metadata after authorization; they never establish
+identity or role.
 
 Rules enforced in `ClinicalRecordsService` on every Consent = Yes endpoint:
 
-- **Role**: an explicitly supplied role outside the endpoint's allowed set → `403`.
-  Role spellings are normalised (`LabTechnician` = `LaboratoryTechnician` = `lab tech`, …).
-- **Facility**: `X-Facility-Id` (or the body's facility) must match the visit's facility
-  → otherwise `403`. Super admin is exempt from facility scope (audited instead).
+- **Role**: the caller's JWT roles must include one of the endpoint's allowed roles;
+  otherwise `403`. Role spellings are normalised (`LabTechnician` =
+  `LaboratoryTechnician` = `lab tech`, …).
+- **Facility**: for non-admin callers, the JWT `facility_id` claim is required and must
+  match the visit's facility and (when supplied) the body/query facility → otherwise
+  `403`. Admin is exempt from facility scope (audited instead).
 - **Consent**, checked fresh each request (FR-905), in precedence order:
   1. A `PatientConsent` record for (patient, facility) in the store is authoritative:
      active → granted; revoked/expired → **denied even if the caller asserts consent**.
-  2. Otherwise the caller's assertion (header or `consentGranted` body field) applies;
-     an explicit `false` beats a header `true` (fail closed on conflict).
-  3. No information at all → legacy dev mode (allowed, still audited) so the module can
-     run before Dev 1 merges. `"Authorization": { "FailClosed": true }` is the default in
-     `appsettings.json`/`Program.cs`; `appsettings.Development.json` overrides it to `false`
-     for local fake-header development. With fail-closed enabled, unknown role/consent/OTP
-     becomes a `403`.
+  2. Otherwise the caller's assertion (token claim or `consentGranted` body field in
+     intake/clinical workflows) applies; an explicit `false` beats an asserted `true`
+     (fail closed on conflict).
+  3. No information at all → with `"Authorization": { "FailClosed": true }` (the
+     default in `appsettings.json`/`Program.cs`) unknown consent/OTP becomes a `403`.
+     `appsettings.Development.json` overrides it to `false` for local development;
+     production and tests use fail-closed behavior.
 - **OTP/Fayda at intake (FR-414)**: `faydaId` in the body must match the patient's stored
-  Fayda ID (`403` on mismatch); `otpVerified:false` / `X-Otp-Verified:false` without an
-  `otpCode` → `403`. The visit stamps `faydaVerified`, `otpVerified`, `consentVerified`.
+  Fayda ID (`403` on mismatch); an explicit `otpVerified:false` without an `otpCode` →
+  `403`. The visit stamps `faydaVerified`, `otpVerified`, `consentVerified`.
+- **Membership-sensitive consent endpoints**: creating a consent request or granting
+  emergency access requires an active staff account and an active membership with at
+  least one role at the JWT facility; suspended/rejected/missing memberships get `403`.
 - Every read/write of patient data appends a hash-chained audit entry (FR-105/FR-901);
   audit resources use internal Guids only, never a FAN.
 
@@ -164,8 +168,10 @@ Searches return a `Bundle` (`total`, self `link`, `entry[].resource`).
 `POST /api/encounters`, `POST|GET /api/encounters/{id}/notes`, `GET /api/notes/{id}`,
 `POST|GET /api/notes/{id}/addenda`, `POST /api/encounters/{id}/lab-orders`,
 `GET /api/lab-orders`, `POST /api/lab-orders/{id}/results`, `POST /api/lab-orders/{id}/cancel`,
-`GET /api/records/search`, `GET /api/audit-logs…`. These call the same service without an
-actor context (trusted internal calls) and exist for the pre-existing tests/clients.
+`GET /api/records/search`, `GET /api/audit-logs…`. Clinical legacy routes now take the
+same `ActorContext` and enforce role, facility scope, consent, and audit attribution as
+the `/api/v1` routes; audit log reads remain admin-only. Request-body actor IDs no longer
+fill missing token claims.
 
 ## Request/response examples
 
@@ -173,14 +179,10 @@ Open a visit (nurse, Fayda + OTP verified at intake, consent asserted):
 
 ```http
 POST /api/v1/intake/visits
-X-Actor-Id: nurse-1
-X-Role: Nurse
-X-Facility-Id: facility-1
-X-Consent: true
-X-Otp-Verified: true
+Authorization: Bearer <staff-access-token-with-Nurse-role-and-facility_id-claim>
 Content-Type: application/json
 
-{"patientId":"<guid>","faydaId":"FAYDA-00000001","facilityId":"facility-1","reason":"fever","doctorId":"doctor-1"}
+{"patientId":"<guid>","faydaId":"FAYDA-00000001","facilityId":"facility-1","reason":"fever","doctorId":"doctor-1","consentGranted":true,"otpVerified":true}
 ```
 
 ```json
@@ -191,10 +193,8 @@ Record a coded diagnosis entry (doctor):
 
 ```http
 POST /api/v1/visits/<visitId>/entries
-X-Actor-Id: doctor-1
-X-Role: Doctor
-X-Facility-Id: facility-1
-X-Consent: true
+Authorization: Bearer <staff-access-token-with-Doctor-role-and-facility_id-claim>
+Content-Type: application/json
 
 {"type":"Diagnosis","diagnosisCode":"J06.9","diagnosisDescription":"Acute URI","allergies":["penicillin"]}
 ```
@@ -211,9 +211,15 @@ dotnet run --launch-profile http          # http://localhost:5211, Swagger in De
 dotnet test tests/FydaHealth.Api.Tests/FydaHealth.Api.Tests.csproj
 ```
 
+PostgreSQL integration tests run when `ConnectionStrings__FydaHealthTest` or the test
+project user secret `ConnectionStrings:FydaHealthTest` points at a dedicated
+`fydahealth_test` database; CI supplies it through a `postgres:18` service container and
+local setup is documented in `Docs/DATABASE_MIGRATION.md`.
+
 No JWT signing key is checked in; production must supply `Jwt:SigningKey` through user
 secrets or environment variables. `Authorization:FailClosed` defaults to `true`; the
-Development settings override it to `false` for local fake-header development.
+Development settings override it to `false` for local development only. JWT claims are
+the only identity source in every environment; `X-*` identity headers are ignored.
 
 ## Persistence
 

@@ -20,6 +20,7 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options) : Db
     public DbSet<OtpChallenge> OtpChallenges => Set<OtpChallenge>();
     public DbSet<OtpSendWindow> OtpSendWindows => Set<OtpSendWindow>();
     public DbSet<PatientIdentity> PatientIdentities => Set<PatientIdentity>();
+    public DbSet<StaffFacilityMembership> StaffFacilityMemberships => Set<StaffFacilityMembership>();
     public DbSet<StaffRefreshToken> StaffRefreshTokens => Set<StaffRefreshToken>();
 
     protected override void OnModelCreating(ModelBuilder model)
@@ -32,18 +33,48 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options) : Db
             entity.ToTable("staff_users", table =>
             {
                 table.HasCheckConstraint("ck_staff_users_normalized_phone_digits", "normalized_phone ~ '^[0-9]{7,}$'");
-                table.HasCheckConstraint(
-                    "ck_staff_users_roles_valid",
-                    "cardinality(roles) > 0 AND array_position(roles, NULL) IS NULL AND roles <@ ARRAY['Receptionist','Doctor','Nurse','LabTechnician','Pharmacist','FacilityAdmin','Admin']::text[]");
             });
             entity.HasKey(u => u.Id).HasName("pk_staff_users");
             entity.Property(u => u.NormalizedPhone).IsRequired();
-            entity.Property(u => u.Roles).IsRequired().HasColumnType("text[]");
+            entity.Property(u => u.PasswordHash).IsRequired();
             entity.HasIndex(u => u.NormalizedPhone)
                 .IsUnique()
                 .HasDatabaseName("ux_staff_users_normalized_phone");
-            entity.HasIndex(u => u.FacilityId)
-                .HasDatabaseName("ix_staff_users_facility_id");
+            entity.HasIndex(u => u.LicenseNumber)
+                .IsUnique()
+                .HasFilter("license_number IS NOT NULL")
+                .HasDatabaseName("ux_staff_users_license_number");
+        });
+
+        model.Entity<StaffFacilityMembership>(entity =>
+        {
+            entity.ToTable("staff_facility_memberships", table =>
+            {
+                table.HasCheckConstraint(
+                    "ck_staff_facility_memberships_roles_valid",
+                    "cardinality(roles) > 0 AND array_position(roles, NULL) IS NULL AND roles <@ ARRAY['Receptionist','Doctor','Nurse','LabTechnician','Pharmacist','FacilityAdmin','Admin']::text[]");
+                table.HasCheckConstraint(
+                    "ck_staff_facility_memberships_status_valid",
+                    "status IN ('PendingVerification','Active','Rejected','Suspended')");
+                table.HasCheckConstraint(
+                    "ck_staff_facility_memberships_facility_not_empty",
+                    "facility_id <> '00000000-0000-0000-0000-000000000000'::uuid");
+            });
+            entity.HasKey(m => m.Id).HasName("pk_staff_facility_memberships");
+            entity.Property(m => m.Roles).IsRequired().HasColumnType("text[]");
+            entity.Property(m => m.Status).IsRequired();
+            entity.HasOne(m => m.StaffUser)
+                .WithMany(u => u.Memberships)
+                .HasForeignKey(m => m.StaffUserId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("fk_staff_facility_memberships_staff_user_id");
+            entity.HasIndex(m => new { m.StaffUserId, m.FacilityId })
+                .IsUnique()
+                .HasDatabaseName("ux_staff_facility_memberships_staff_user_facility");
+            entity.HasIndex(m => new { m.FacilityId, m.Status })
+                .HasDatabaseName("ix_staff_facility_memberships_facility_id_status");
+            entity.HasIndex(m => m.StaffUserId)
+                .HasDatabaseName("ix_staff_facility_memberships_staff_user_id");
         });
 
         model.Entity<Patient>(entity =>
@@ -154,6 +185,10 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options) : Db
                 .HasDatabaseName("ux_staff_refresh_tokens_token_hash");
             entity.HasIndex(t => new { t.StaffUserId, t.CreatedAt })
                 .HasDatabaseName("ix_staff_refresh_tokens_staff_user_id_created_at");
+            entity.HasIndex(t => t.MembershipIdSnapshot)
+                .HasDatabaseName("ix_staff_refresh_tokens_membership_id_snapshot");
+            entity.HasIndex(t => t.FacilityIdSnapshot)
+                .HasDatabaseName("ix_staff_refresh_tokens_facility_id_snapshot");
             entity.HasIndex(t => t.FamilyId)
                 .HasDatabaseName("ix_staff_refresh_tokens_family_id");
             entity.HasIndex(t => t.ExpiresAt)

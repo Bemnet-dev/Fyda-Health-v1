@@ -13,6 +13,7 @@ using Microsoft.Extensions.Options;
 namespace FaydHealth.Api.Modules.IdentityConsent.Controllers;
 
 [ApiController]
+[Authorize]
 [Route("api/v1/consents")]
 public sealed class ConsentsController(
     IConsentGrantStore grantStore,
@@ -50,8 +51,14 @@ public sealed class ConsentsController(
             return Ok(new ConsentCheckResponseDTO { Permitted = false });
         }
 
+        var facilityId = User.GetFacilityId();
+        if (facilityId is null)
+        {
+            return Ok(new ConsentCheckResponseDTO { Permitted = false });
+        }
+
         var staff = await staffUserStore.GetAsync(staffId, cancellationToken);
-        if (staff is null || !staff.IsActive)
+        if (!StaffMembershipAuthorization.HasActiveMembership(staff, facilityId.Value))
         {
             return Ok(new ConsentCheckResponseDTO { Permitted = false });
         }
@@ -60,7 +67,7 @@ public sealed class ConsentsController(
         var permitted = scope is not null &&
             await consentChecker.HasActiveConsentForScopeAsync(
                 patientId,
-                staff.FacilityId,
+                facilityId.Value,
                 scope.Value,
                 cancellationToken);
 
@@ -174,6 +181,12 @@ public sealed class ConsentsController(
         var staffId = User.GetUserId();
         var facilityId = User.GetFacilityId();
         if (staffId is null || facilityId is null)
+        {
+            return Forbid();
+        }
+
+        var staff = await staffUserStore.GetAsync(staffId.Value, cancellationToken);
+        if (!StaffMembershipAuthorization.HasActiveMembership(staff, facilityId.Value))
         {
             return Forbid();
         }

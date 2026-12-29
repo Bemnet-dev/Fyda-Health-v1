@@ -6,11 +6,13 @@ public interface ITokenService
 {
     IssuedToken CreateStaffToken(
         StaffUser user,
+        StaffFacilityMembership membership,
         string facilityName,
         string facilityType);
 
     IssuedToken CreateStaffToken(
         StaffUser user,
+        StaffFacilityMembership membership,
         DateTimeOffset issuedAt,
         string facilityName,
         string facilityType);

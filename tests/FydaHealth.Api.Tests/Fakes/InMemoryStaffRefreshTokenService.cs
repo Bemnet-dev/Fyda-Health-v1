@@ -27,6 +27,7 @@ public sealed class InMemoryStaffRefreshTokenService(
 
     public Task<IssuedRefreshToken> IssueAsync(
         Guid staffId,
+        Guid membershipIdSnapshot,
         IReadOnlyList<string> rolesSnapshot,
         Guid facilityIdSnapshot,
         string facilityNameSnapshot,
@@ -37,6 +38,7 @@ public sealed class InMemoryStaffRefreshTokenService(
         {
             var issued = Create(
                 staffId,
+                membershipIdSnapshot,
                 Guid.NewGuid(),
                 rolesSnapshot,
                 facilityIdSnapshot,
@@ -76,6 +78,7 @@ public sealed class InMemoryStaffRefreshTokenService(
                     if (replacement is not null &&
                         replacement.FamilyId == existing.FamilyId &&
                         replacement.StaffUserId == existing.StaffUserId &&
+                        replacement.MembershipIdSnapshot == existing.MembershipIdSnapshot &&
                         replacement.UsedAt is null &&
                         replacement.RevokedAt is null &&
                         replacement.ExpiresAt > now)
@@ -91,7 +94,8 @@ public sealed class InMemoryStaffRefreshTokenService(
                             existing.FacilityIdSnapshot,
                             IsGraceReplay: true,
                             existing.FacilityNameSnapshot,
-                            existing.FacilityTypeSnapshot));
+                            existing.FacilityTypeSnapshot,
+                            existing.MembershipIdSnapshot));
                     }
                 }
 
@@ -103,7 +107,8 @@ public sealed class InMemoryStaffRefreshTokenService(
                     existing.RolesSnapshot,
                     existing.FacilityIdSnapshot,
                     FacilityNameSnapshot: existing.FacilityNameSnapshot,
-                    FacilityTypeSnapshot: existing.FacilityTypeSnapshot));
+                    FacilityTypeSnapshot: existing.FacilityTypeSnapshot,
+                    MembershipIdSnapshot: existing.MembershipIdSnapshot));
             }
 
             if (existing.RevokedAt is not null)
@@ -115,7 +120,8 @@ public sealed class InMemoryStaffRefreshTokenService(
                     existing.RolesSnapshot,
                     existing.FacilityIdSnapshot,
                     FacilityNameSnapshot: existing.FacilityNameSnapshot,
-                    FacilityTypeSnapshot: existing.FacilityTypeSnapshot));
+                    FacilityTypeSnapshot: existing.FacilityTypeSnapshot,
+                    MembershipIdSnapshot: existing.MembershipIdSnapshot));
             }
 
             if (existing.ExpiresAt <= now)
@@ -128,12 +134,14 @@ public sealed class InMemoryStaffRefreshTokenService(
                     existing.RolesSnapshot,
                     existing.FacilityIdSnapshot,
                     FacilityNameSnapshot: existing.FacilityNameSnapshot,
-                    FacilityTypeSnapshot: existing.FacilityTypeSnapshot));
+                    FacilityTypeSnapshot: existing.FacilityTypeSnapshot,
+                    MembershipIdSnapshot: existing.MembershipIdSnapshot));
             }
 
             existing.UsedAt = now;
             var replacementToken = Create(
                 existing.StaffUserId,
+                existing.MembershipIdSnapshot,
                 existing.FamilyId,
                 existing.RolesSnapshot,
                 existing.FacilityIdSnapshot,
@@ -152,7 +160,8 @@ public sealed class InMemoryStaffRefreshTokenService(
                 existing.RolesSnapshot,
                 existing.FacilityIdSnapshot,
                 FacilityNameSnapshot: existing.FacilityNameSnapshot,
-                FacilityTypeSnapshot: existing.FacilityTypeSnapshot));
+                FacilityTypeSnapshot: existing.FacilityTypeSnapshot,
+                MembershipIdSnapshot: existing.MembershipIdSnapshot));
         }
     }
 
@@ -171,7 +180,8 @@ public sealed class InMemoryStaffRefreshTokenService(
             return Task.FromResult<RevokedRefreshSession?>(new RevokedRefreshSession(
                 existing.StaffUserId,
                 existing.RolesSnapshot,
-                existing.FacilityIdSnapshot));
+                existing.FacilityIdSnapshot,
+                existing.MembershipIdSnapshot));
         }
     }
 
@@ -181,6 +191,34 @@ public sealed class InMemoryStaffRefreshTokenService(
         {
             var now = timeProvider.GetUtcNow();
             foreach (var token in _tokens.Values.Where(token => token.StaffUserId == staffId))
+            {
+                token.RevokedAt ??= now;
+            }
+
+            return Task.CompletedTask;
+        }
+    }
+
+    public Task RevokeAllForMembershipAsync(Guid membershipId, CancellationToken cancellationToken = default)
+    {
+        lock (_sync)
+        {
+            var now = timeProvider.GetUtcNow();
+            foreach (var token in _tokens.Values.Where(token => token.MembershipIdSnapshot == membershipId))
+            {
+                token.RevokedAt ??= now;
+            }
+
+            return Task.CompletedTask;
+        }
+    }
+
+    public Task RevokeAllForFacilityAsync(Guid facilityId, CancellationToken cancellationToken = default)
+    {
+        lock (_sync)
+        {
+            var now = timeProvider.GetUtcNow();
+            foreach (var token in _tokens.Values.Where(token => token.FacilityIdSnapshot == facilityId))
             {
                 token.RevokedAt ??= now;
             }
@@ -199,6 +237,7 @@ public sealed class InMemoryStaffRefreshTokenService(
 
     private (TokenRecord Record, bool Created) Create(
         Guid staffId,
+        Guid membershipIdSnapshot,
         Guid familyId,
         IReadOnlyList<string> rolesSnapshot,
         Guid facilityIdSnapshot,
@@ -210,6 +249,7 @@ public sealed class InMemoryStaffRefreshTokenService(
         var record = new TokenRecord(
             Guid.NewGuid(),
             staffId,
+            membershipIdSnapshot,
             familyId,
             rawToken,
             rolesSnapshot,
@@ -224,6 +264,7 @@ public sealed class InMemoryStaffRefreshTokenService(
     public sealed class TokenRecord(
         Guid id,
         Guid staffUserId,
+        Guid membershipIdSnapshot,
         Guid familyId,
         string rawToken,
         IReadOnlyList<string> rolesSnapshot,
@@ -235,6 +276,7 @@ public sealed class InMemoryStaffRefreshTokenService(
     {
         public Guid Id { get; } = id;
         public Guid StaffUserId { get; } = staffUserId;
+        public Guid MembershipIdSnapshot { get; } = membershipIdSnapshot;
         public Guid FamilyId { get; } = familyId;
         public string RawToken { get; } = rawToken;
         public IReadOnlyList<string> RolesSnapshot { get; } = rolesSnapshot.ToArray();

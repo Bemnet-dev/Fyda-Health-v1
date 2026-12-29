@@ -16,6 +16,45 @@ secrets or environment variables (`ConnectionStrings__FydaHealth`, `Jwt__Signing
 | 7 | `audit` (alerts/exports), `clinical` (notifications), `portal` | Done | `audit_alerts`, `audit_exports`, `clinical_notifications`, `notifications`, `patient_preferences`, `patient_devices` |
 | 8 | all | Done | `HardenSchemaConstraints` in each module history plus cleanup/config hardening |
 
+## PostgreSQL integration test database
+
+PostgreSQL integration tests run against a dedicated `fydahealth_test` database and read
+their connection string from `ConnectionStrings__FydaHealthTest` or the test project's user
+secret `ConnectionStrings:FydaHealthTest`. If neither is configured, those tests are
+skipped locally; CI always supplies the connection string and starts a `postgres:18`
+service container.
+
+The fixture refuses any database name that does not end in `_test`. At startup it drops
+and recreates all eight module schemas, applies every module migration to the empty
+database, and checks the EF model has no pending changes. Between tests it truncates every
+module table while keeping the migrated schema. The suite also verifies legacy staff/token
+backfill from the pre-membership migration, PostgreSQL check/partial-unique constraints,
+row-lock serialization for refresh-token rotation and OTP issuance, clinical/laboratory
+array/bytea/transaction persistence, and audit/notification/portal state.
+
+Create the local test database once as a PostgreSQL superuser (it must be separate from
+`fydahealth`; the fixture destroys its module schemas):
+
+```sql
+CREATE DATABASE fydahealth_test OWNER fyda_app;
+```
+
+Then configure the test connection string without committing it:
+
+```powershell
+dotnet user-secrets set "ConnectionStrings:FydaHealthTest" "Host=localhost;Port=5432;Database=fydahealth_test;Username=fyda_app;Password=<fyda_app-password>" --project tests/FydaHealth.Api.Tests/FydaHealth.Api.Tests.csproj
+dotnet test tests/FydaHealth.Api.Tests/FydaHealth.Api.Tests.csproj
+
+# or per shell:
+$env:ConnectionStrings__FydaHealthTest = "Host=localhost;Port=5432;Database=fydahealth_test;Username=fyda_app;Password=<fyda_app-password>"
+dotnet test tests/FydaHealth.Api.Tests/FydaHealth.Api.Tests.csproj
+```
+
+CI (`.github/workflows/ci.yml`) runs the same suite against a disposable
+`postgres:18` service container with `POSTGRES_USER=fyda_app` and
+`POSTGRES_DB=fydahealth_test`; the password in that workflow is CI-only and is never used
+for local or production databases.
+
 ## Phase 4 conventions
 
 - Enums that are part of API/schema contracts (`ConsentScope`, `ConsentStatus`,
@@ -141,7 +180,9 @@ secrets or environment variables (`ConnectionStrings__FydaHealth`, `Jwt__Signing
   DataAnnotations-validated at startup; provide `Jwt:SigningKey` (32+ bytes) through user
   secrets or the `Jwt__SigningKey` environment variable. `Authorization:FailClosed` defaults
   to `true` in `appsettings.json`/`Program.cs`; `appsettings.Development.json` overrides it
-  to `false` for local fake-header development. Swagger is Development-only.
+  to `false` for local development only. JWT claims are the only identity source in every
+  environment; spoofable `X-*` headers and body actor IDs are ignored. Swagger is
+  Development-only.
 - Each `HardenSchemaConstraints` migration adds PostgreSQL `ck_*` check constraints as a
   defense-in-depth backstop to service/API validation: canonical status/enum values,
   positive/range numeric invariants, non-blank required text, valid Fayda/phone digit

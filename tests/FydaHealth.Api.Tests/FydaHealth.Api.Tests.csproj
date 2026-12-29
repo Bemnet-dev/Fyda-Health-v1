@@ -6,9 +6,11 @@
 	<Nullable>enable</Nullable>
 	<IsPackable>false</IsPackable>
 	<IsTestProject>true</IsTestProject>
+	<UserSecretsId>fydahealth-api-tests-local</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>
+	<FrameworkReference Include="Microsoft.AspNetCore.App" />
 	<PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.15" />
 	<PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
 	<PackageReference Include="xunit" Version="2.9.3" />

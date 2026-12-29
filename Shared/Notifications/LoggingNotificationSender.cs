@@ -9,6 +9,21 @@ public sealed class LoggingNotificationSender(ILogger<LoggingNotificationSender>
         return Task.CompletedTask;
     }
 
+    public Task SendStaffInviteAsync(
+        string phoneNumber,
+        string inviteCode,
+        DateTimeOffset expiresAt,
+        CancellationToken cancellationToken = default)
+    {
+        // Development transport only. Production must use an approved SMS provider and never log codes.
+        logger.LogInformation(
+            "SMS StaffInvite code to {PhoneNumber}: {Code} (expires {ExpiresAt})",
+            Mask(phoneNumber),
+            inviteCode,
+            expiresAt);
+        return Task.CompletedTask;
+    }
+
     public Task SendConsentReceiptAsync(
         Guid patientId,
         Guid facilityId,

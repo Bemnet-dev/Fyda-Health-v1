@@ -159,11 +159,11 @@ The project contains permission and role constants, including:
 - `SuperAdmin`
 
 Authentication and authorization middleware are configured in `Program.cs` using JWT
-Bearer tokens and role policies (staff, patient, admin). Clinical service calls also pass
-an `ActorContext` resolved from JWT claims or development headers; the service enforces
-role, facility scope, consent and OTP checks and records the actor in the audit chain.
-Legacy routes call the same service methods without an actor context for backward
-compatibility.
+Bearer tokens and role policies (staff, patient, admin). Clinical service calls pass an
+`ActorContext` resolved only from validated JWT claims; spoofable headers and body actor
+IDs are ignored in every environment. The service enforces role, facility scope, consent
+and OTP checks and records the actor in the audit chain. Legacy clinical routes pass the
+same `ActorContext` and enforce the same rules.
 
 ## Configuration and Secrets
 
@@ -173,7 +173,7 @@ Development/local runs supply a signing key of at least 32 bytes through user se
 deployed environments supply `Jwt__SigningKey` (and connection strings) through environment
 variables or a secret store. `Authorization:FailClosed` defaults to `true` in
 `appsettings.json` and `Program.cs`; `appsettings.Development.json` overrides it to `false`
-for fake-header development.
+for local development only. JWT claims are the only identity source in every environment.
 
 ## Swagger Configuration
 
@@ -201,12 +201,20 @@ Current tests cover:
 - Identity, consent, OTP and patient-store behavior
 - Phase 7 alert/export, notification, portal preference/device persistence
 - Phase 8 phone-change OTP phone binding, schema constraint migrations, and cleanup
+- Real PostgreSQL integration tests: fresh migrations for every module, pre-membership
+  data backfill, database constraints, row-lock concurrency for refresh tokens and OTP,
+  and clinical/laboratory/audit persistence through real Npgsql transactions
 
-Run tests with:
+Run unit tests with:
 
 ```powershell
 dotnet test tests/FydaHealth.Api.Tests/FydaHealth.Api.Tests.csproj
 ```
+
+Set `ConnectionStrings__FydaHealthTest` or the test project user secret
+`ConnectionStrings:FydaHealthTest` to a dedicated `fydahealth_test` database to run the
+PostgreSQL suite locally; CI runs it against a `postgres:18` service container. See
+`Docs/DATABASE_MIGRATION.md` for provisioning and safety details.
 
 ## Extension Guidance
 

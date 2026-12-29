@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace FaydHealth.Api.Modules.IdentityConsent.Controllers;
 
 [ApiController]
+[Authorize]
 [Route("api/v1/auth/patient")]
 public sealed class PatientAuthController(
     IPatientStore patientStore,

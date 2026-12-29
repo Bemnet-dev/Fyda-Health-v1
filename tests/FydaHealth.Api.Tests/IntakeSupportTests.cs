@@ -53,11 +53,12 @@ public sealed class IntakeSupportTests
         Assert.Equal("Dawit Tesfaye", dawit!.FullName);
 
         var staff = await staffStore.ListAsync();
-        Assert.Contains(staff, user => user.Roles.Contains("Doctor") && user.FacilityId == DevelopmentDataSeeder.FacilityId);
-        Assert.Contains(staff, user => user.Roles.Contains("Nurse") && user.FacilityId == DevelopmentDataSeeder.FacilityId);
-        Assert.Contains(staff, user => user.FullName == "Pharmacist Rahel Tadesse" && user.Roles.Contains("Pharmacist"));
-        Assert.Contains(staff, user => user.Roles.Contains("Receptionist") && user.FacilityId == DevelopmentDataSeeder.FacilityId);
-        Assert.Contains(staff, user => user.Roles.Contains("FacilityAdmin") && user.FacilityId == DevelopmentDataSeeder.PharmacyFacilityId);
+        Assert.Equal(9, staff.Sum(user => user.Memberships.Count));
+        Assert.Contains(staff, user => user.Memberships.Any(m => m.Roles.Contains("Doctor") && m.FacilityId == DevelopmentDataSeeder.FacilityId));
+        Assert.Contains(staff, user => user.Memberships.Any(m => m.Roles.Contains("Nurse") && m.FacilityId == DevelopmentDataSeeder.FacilityId));
+        Assert.Contains(staff, user => user.FullName == "Pharmacist Rahel Tadesse" && user.Memberships.Any(m => m.Roles.Contains("Pharmacist")));
+        Assert.Contains(staff, user => user.Memberships.Any(m => m.Roles.Contains("Receptionist") && m.FacilityId == DevelopmentDataSeeder.FacilityId));
+        Assert.Contains(staff, user => user.Memberships.Any(m => m.Roles.Contains("FacilityAdmin") && m.FacilityId == DevelopmentDataSeeder.PharmacyFacilityId));
     }
 
     [Fact]
@@ -189,8 +190,8 @@ public sealed class IntakeSupportTests
 
         var facilityId = DevelopmentDataSeeder.FacilityId.ToString();
         var staff = await staffStore.ListAsync();
-        var doctor = Assert.Single(staff, user => user.Roles.Contains("Doctor"));
-        var nurse = Assert.Single(staff, user => user.Roles.Contains("Nurse"));
+        var doctor = Assert.Single(staff, user => user.Memberships.Any(m => m.Roles.Contains("Doctor")));
+        var nurse = Assert.Single(staff, user => user.Memberships.Any(m => m.Roles.Contains("Nurse")));
 
         var service = CreateService(TestClinicalDbFactory.Create(), identityPatients);
         var lookupController = CreateController(service, staffStore, nurse.Id, "Nurse", DevelopmentDataSeeder.FacilityId);
@@ -283,15 +284,21 @@ public sealed class IntakeSupportTests
         Guid facilityId,
         bool isActive = true)
     {
+        var membership = new StaffFacilityMembership
+        {
+            FacilityId = facilityId,
+            Roles = [role],
+            Status = StaffMembershipStatuses.Active
+        };
         var user = new StaffUser
         {
             FullName = fullName,
             PhoneNumber = phoneNumber,
             PasswordHash = "hash",
-            Roles = [role],
-            FacilityId = facilityId,
-            IsActive = isActive
+            IsActive = isActive,
+            Memberships = [membership]
         };
+        membership.StaffUserId = user.Id;
         await store.AddAsync(user);
         return user;
     }

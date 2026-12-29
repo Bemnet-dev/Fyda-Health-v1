@@ -26,6 +26,7 @@ public sealed class PostgresStaffRefreshTokenService(
 
     public async Task<IssuedRefreshToken> IssueAsync(
         Guid staffId,
+        Guid membershipIdSnapshot,
         IReadOnlyList<string> rolesSnapshot,
         Guid facilityIdSnapshot,
         string facilityNameSnapshot,
@@ -35,6 +36,7 @@ public sealed class PostgresStaffRefreshTokenService(
         var now = timeProvider.GetUtcNow();
         var issued = CreateToken(
             staffId,
+            membershipIdSnapshot,
             Guid.NewGuid(),
             rolesSnapshot,
             facilityIdSnapshot,
@@ -81,7 +83,8 @@ public sealed class PostgresStaffRefreshTokenService(
                     existing.FacilityIdSnapshot,
                     IsGraceReplay: true,
                     existing.FacilityNameSnapshot,
-                    existing.FacilityTypeSnapshot);
+                    existing.FacilityTypeSnapshot,
+                    existing.MembershipIdSnapshot);
             }
 
             await RevokeFamilyAsync(existing.FamilyId, now, cancellationToken);
@@ -93,7 +96,8 @@ public sealed class PostgresStaffRefreshTokenService(
                 existing.RolesSnapshot,
                 existing.FacilityIdSnapshot,
                 FacilityNameSnapshot: existing.FacilityNameSnapshot,
-                FacilityTypeSnapshot: existing.FacilityTypeSnapshot);
+                FacilityTypeSnapshot: existing.FacilityTypeSnapshot,
+                MembershipIdSnapshot: existing.MembershipIdSnapshot);
         }
 
         if (existing.RevokedAt is not null)
@@ -105,7 +109,8 @@ public sealed class PostgresStaffRefreshTokenService(
                 existing.RolesSnapshot,
                 existing.FacilityIdSnapshot,
                 FacilityNameSnapshot: existing.FacilityNameSnapshot,
-                FacilityTypeSnapshot: existing.FacilityTypeSnapshot);
+                FacilityTypeSnapshot: existing.FacilityTypeSnapshot,
+                MembershipIdSnapshot: existing.MembershipIdSnapshot);
         }
 
         if (existing.ExpiresAt <= now)
@@ -120,11 +125,13 @@ public sealed class PostgresStaffRefreshTokenService(
                 existing.RolesSnapshot,
                 existing.FacilityIdSnapshot,
                 FacilityNameSnapshot: existing.FacilityNameSnapshot,
-                FacilityTypeSnapshot: existing.FacilityTypeSnapshot);
+                FacilityTypeSnapshot: existing.FacilityTypeSnapshot,
+                MembershipIdSnapshot: existing.MembershipIdSnapshot);
         }
 
         var replacementToken = CreateToken(
             existing.StaffUserId,
+            existing.MembershipIdSnapshot,
             existing.FamilyId,
             existing.RolesSnapshot,
             existing.FacilityIdSnapshot,
@@ -147,7 +154,8 @@ public sealed class PostgresStaffRefreshTokenService(
             existing.RolesSnapshot,
             existing.FacilityIdSnapshot,
             FacilityNameSnapshot: existing.FacilityNameSnapshot,
-            FacilityTypeSnapshot: existing.FacilityTypeSnapshot);
+            FacilityTypeSnapshot: existing.FacilityTypeSnapshot,
+            MembershipIdSnapshot: existing.MembershipIdSnapshot);
     }
 
     public async Task<RevokedRefreshSession?> RevokeSessionAsync(
@@ -174,7 +182,8 @@ public sealed class PostgresStaffRefreshTokenService(
         return new RevokedRefreshSession(
             existing.StaffUserId,
             existing.RolesSnapshot,
-            existing.FacilityIdSnapshot);
+            existing.FacilityIdSnapshot,
+            existing.MembershipIdSnapshot);
     }
 
     public async Task RevokeAllForStaffAsync(
@@ -184,6 +193,30 @@ public sealed class PostgresStaffRefreshTokenService(
         var now = timeProvider.GetUtcNow();
         await db.StaffRefreshTokens
             .Where(token => token.StaffUserId == staffId && token.RevokedAt == null)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(token => token.RevokedAt, now),
+                cancellationToken);
+    }
+
+    public async Task RevokeAllForMembershipAsync(
+        Guid membershipId,
+        CancellationToken cancellationToken = default)
+    {
+        var now = timeProvider.GetUtcNow();
+        await db.StaffRefreshTokens
+            .Where(token => token.MembershipIdSnapshot == membershipId && token.RevokedAt == null)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(token => token.RevokedAt, now),
+                cancellationToken);
+    }
+
+    public async Task RevokeAllForFacilityAsync(
+        Guid facilityId,
+        CancellationToken cancellationToken = default)
+    {
+        var now = timeProvider.GetUtcNow();
+        await db.StaffRefreshTokens
+            .Where(token => token.FacilityIdSnapshot == facilityId && token.RevokedAt == null)
             .ExecuteUpdateAsync(
                 setters => setters.SetProperty(token => token.RevokedAt, now),
                 cancellationToken);
@@ -222,6 +255,7 @@ public sealed class PostgresStaffRefreshTokenService(
         if (replacement is null ||
             replacement.FamilyId != rotatedToken.FamilyId ||
             replacement.StaffUserId != rotatedToken.StaffUserId ||
+            replacement.MembershipIdSnapshot != rotatedToken.MembershipIdSnapshot ||
             replacement.UsedAt is not null ||
             replacement.RevokedAt is not null ||
             replacement.ExpiresAt <= now)
@@ -255,6 +289,7 @@ public sealed class PostgresStaffRefreshTokenService(
 
     private (StaffRefreshToken Entity, string RawToken) CreateToken(
         Guid staffId,
+        Guid membershipIdSnapshot,
         Guid familyId,
         IReadOnlyList<string> rolesSnapshot,
         Guid facilityIdSnapshot,
@@ -268,6 +303,7 @@ public sealed class PostgresStaffRefreshTokenService(
         {
             Id = id,
             StaffUserId = staffId,
+            MembershipIdSnapshot = membershipIdSnapshot,
             FamilyId = familyId,
             TokenHash = HashToken(rawToken),
             RolesSnapshot = rolesSnapshot.ToList(),

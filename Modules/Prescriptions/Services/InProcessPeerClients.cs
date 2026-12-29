@@ -5,8 +5,10 @@ using FydaHealth.Api.Modules.ClinicalRecords.Services;
 using FydaHealth.Api.Modules.Notifications.DTOs;
 using FydaHealth.Api.Modules.Notifications.Services;
 using FaydaHealth.Prescriptions.Models;
+using FaydHealth.Api.Modules.IdentityConsent.Models;
 using FaydHealth.Api.Modules.IdentityConsent.Services;
 using FaydHealth.Api.Shared.Authorization.Consent;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 
 namespace FaydaHealth.Prescriptions.Services;
@@ -20,7 +22,8 @@ namespace FaydaHealth.Prescriptions.Services;
 public sealed class InProcessConsentApiClient(
     IConsentChecker consentChecker,
     IStaffUserStore staffUsers,
-    ILogger<InProcessConsentApiClient> logger) : IConsentApiClient
+    ILogger<InProcessConsentApiClient> logger,
+    IHttpContextAccessor? httpContextAccessor = null) : IConsentApiClient
 {
     public async Task EnsureAccessAsync(Guid patientId, Guid staffId, string purpose)
     {
@@ -34,9 +37,30 @@ public sealed class InProcessConsentApiClient(
         if (staff is null || !staff.IsActive)
             throw denied;
 
+        StaffFacilityMembership? membership;
+        var facilityClaim = httpContextAccessor?.HttpContext?.User?.FindFirst("facility_id")?.Value;
+        if (Guid.TryParse(facilityClaim, out var tokenFacilityId))
+        {
+            membership = staff.FindMembership(tokenFacilityId);
+        }
+        else
+        {
+            var active = staff.ActiveMemberships
+                .Where(item => FaydHealth.Api.Shared.Authorization.AuthorizationRoles.NormalizeStaffRoles(item.Roles).Length > 0)
+                .ToList();
+            membership = active.Count == 1 ? active[0] : null;
+        }
+
+        if (membership is null ||
+            !string.Equals(membership.Status, StaffMembershipStatuses.Active, StringComparison.Ordinal) ||
+            FaydHealth.Api.Shared.Authorization.AuthorizationRoles.NormalizeStaffRoles(membership.Roles).Length == 0)
+        {
+            throw denied;
+        }
+
         var permitted = await consentChecker.HasActiveConsentForScopeAsync(
             patientId,
-            staff.FacilityId,
+            membership.FacilityId,
             ConsentScope.Prescriptions);
 
         if (permitted) return;
@@ -45,7 +69,7 @@ public sealed class InProcessConsentApiClient(
             "Consent check denied for patient {PatientId}, staff {StaffId}, facility {FacilityId}, purpose {Purpose}",
             patientId,
             staffId,
-            staff.FacilityId,
+            membership.FacilityId,
             purpose);
         throw denied;
     }

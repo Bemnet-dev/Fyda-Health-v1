@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace FaydHealth.Api.Modules.IdentityConsent.Controllers;
 
 [ApiController]
+[Authorize]
 [Route("api/v1/auth/staff")]
 public sealed class StaffAuthController(
     IStaffUserStore staffUserStore,
@@ -30,7 +31,8 @@ public sealed class StaffAuthController(
         CancellationToken cancellationToken)
     {
         var staff = await staffUserStore.FindByPhoneAsync(dto.PhoneNumber, cancellationToken);
-        var passwordValid = passwordHasher.Verify(dto.Password, staff?.PasswordHash ?? _dummyPasswordHash);
+        var storedHash = string.IsNullOrWhiteSpace(staff?.PasswordHash) ? _dummyPasswordHash : staff!.PasswordHash;
+        var passwordValid = passwordHasher.Verify(dto.Password, storedHash);
 
         if (staff is null || !staff.IsActive || !passwordValid)
         {
@@ -39,10 +41,51 @@ public sealed class StaffAuthController(
                 "staff.login",
                 "denied",
                 actorId: staff?.Id,
-                actorRole: staff is null ? null : FormatRoles(staff.Roles),
-                facilityId: staff?.FacilityId,
+                actorRole: FormatAccountRoles(staff),
                 details: "Invalid credentials."), cancellationToken);
 
+            return Unauthorized();
+        }
+
+        if (staff.MustChangePassword)
+        {
+            if (staff.TemporaryPasswordExpiresAt is null ||
+                staff.TemporaryPasswordExpiresAt <= timeProvider.GetUtcNow())
+            {
+                await auditLogger.RecordAsync(AuditEvent.Create(
+                    timeProvider.GetUtcNow(),
+                    "staff.login",
+                    "denied",
+                    actorId: staff.Id,
+                    actorRole: FormatAccountRoles(staff),
+                    details: "Temporary password expired."), cancellationToken);
+                return Unauthorized();
+            }
+
+            await auditLogger.RecordAsync(AuditEvent.Create(
+                timeProvider.GetUtcNow(),
+                "staff.login",
+                "password-change-required",
+                actorId: staff.Id,
+                actorRole: FormatAccountRoles(staff),
+                details: "Temporary password must be changed before login."), cancellationToken);
+
+            return Problem(
+                title: "Password change required.",
+                detail: "Change the temporary password before signing in.",
+                statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        var eligible = await GetEligibleMembershipsAsync(staff, cancellationToken);
+        if (eligible.Count == 0)
+        {
+            await auditLogger.RecordAsync(AuditEvent.Create(
+                timeProvider.GetUtcNow(),
+                "staff.login",
+                "denied",
+                actorId: staff.Id,
+                actorRole: FormatAccountRoles(staff),
+                details: "Staff has no active facility membership."), cancellationToken);
             return Unauthorized();
         }
 
@@ -57,13 +100,19 @@ public sealed class StaffAuthController(
             "staff.login",
             "mfa-challenged",
             actorId: staff.Id,
-            actorRole: FormatRoles(staff.Roles),
-            facilityId: staff.FacilityId), cancellationToken);
+            actorRole: eligible.Count == 1 ? FormatRoles(eligible[0].Roles) : FormatAccountRoles(staff),
+            facilityId: eligible.Count == 1 ? eligible[0].Membership.FacilityId : null), cancellationToken);
 
         return Ok(new MfaChallengeResponseDTO
         {
             ChallengeId = challenge.ChallengeId!.Value,
-            ExpiresAt = challenge.ExpiresAt!.Value
+            ExpiresAt = challenge.ExpiresAt!.Value,
+            Facilities = eligible.Select(item => new StaffFacilityChoiceDTO
+            {
+                FacilityId = item.Membership.FacilityId,
+                FacilityName = item.Facility.Name,
+                FacilityType = item.Facility.Type
+            }).ToList()
         });
     }
 
@@ -86,48 +135,83 @@ public sealed class StaffAuthController(
             return VerificationFailure(verification.Status);
         }
 
-        var staff = await staffUserStore.GetAsync(verification.SubjectId!.Value, cancellationToken);
-        if (staff is null || !staff.IsActive)
+        if (verification.SubjectId is not { } staffId)
         {
             return Unauthorized();
         }
 
-        var roles = AuthorizationRoles.NormalizeStaffRoles(staff.Roles);
-        if (roles.Length == 0)
+        var staff = await staffUserStore.GetAsync(staffId, cancellationToken);
+        if (staff is null || !staff.IsActive || staff.MustChangePassword)
+        {
+            return Unauthorized();
+        }
+
+        var eligible = await GetEligibleMembershipsAsync(staff, cancellationToken);
+        if (eligible.Count == 0)
         {
             await auditLogger.RecordAsync(AuditEvent.Create(
                 timeProvider.GetUtcNow(),
                 "staff.mfa",
                 "denied",
                 actorId: staff.Id,
-                facilityId: staff.FacilityId,
-                details: "Staff has no valid roles."), cancellationToken);
+                actorRole: FormatAccountRoles(staff),
+                details: "Staff has no active facility membership with valid roles."), cancellationToken);
             return Unauthorized();
         }
 
-        var facility = await facilityDirectory.GetAsync(staff.FacilityId, cancellationToken);
-        if (facility is null)
+        EligibleMembership selected;
+        if (dto.FacilityId is { } requestedFacilityId)
+        {
+            var match = eligible.FirstOrDefault(item => item.Membership.FacilityId == requestedFacilityId);
+            if (match is null)
+            {
+                await auditLogger.RecordAsync(AuditEvent.Create(
+                    timeProvider.GetUtcNow(),
+                    "staff.mfa",
+                    "denied",
+                    actorId: staff.Id,
+                    actorRole: FormatAccountRoles(staff),
+                    facilityId: requestedFacilityId,
+                    details: "Selected facility membership is not active."), cancellationToken);
+                return Unauthorized();
+            }
+
+            selected = match;
+        }
+        else if (eligible.Count == 1)
+        {
+            selected = eligible[0];
+        }
+        else
         {
             await auditLogger.RecordAsync(AuditEvent.Create(
                 timeProvider.GetUtcNow(),
                 "staff.mfa",
                 "denied",
                 actorId: staff.Id,
-                actorRole: FormatRoles(roles),
-                facilityId: staff.FacilityId,
-                details: "Staff facility not found."), cancellationToken);
-            return Unauthorized();
+                actorRole: FormatAccountRoles(staff),
+                details: "Facility selection required."), cancellationToken);
+            return Problem(
+                title: "Facility selection required.",
+                detail: "Choose an active facility membership when verifying MFA.",
+                statusCode: StatusCodes.Status400BadRequest);
         }
+
+        var membership = selected.Membership;
+        var roles = selected.Roles;
+        var facility = selected.Facility;
 
         var refreshToken = await refreshTokenService.IssueAsync(
             staff.Id,
+            membership.Id,
             roles,
-            staff.FacilityId,
+            membership.FacilityId,
             facility.Name,
             facility.Type,
             cancellationToken);
         var token = tokenService.CreateStaffToken(
             staff,
+            membership,
             refreshToken.IssuedAt,
             facility.Name,
             facility.Type);
@@ -137,7 +221,7 @@ public sealed class StaffAuthController(
             "verified",
             actorId: staff.Id,
             actorRole: FormatRoles(roles),
-            facilityId: staff.FacilityId), cancellationToken);
+            facilityId: membership.FacilityId), cancellationToken);
 
         return Ok(new AuthTokenResponseDTO
         {
@@ -146,7 +230,7 @@ public sealed class StaffAuthController(
             ExpiresAt = token.ExpiresAt,
             Role = roles[0],
             Roles = roles,
-            FacilityId = staff.FacilityId,
+            FacilityId = membership.FacilityId,
             FacilityName = facility.Name,
             FacilityType = facility.Type,
             FullName = staff.FullName,
@@ -194,50 +278,66 @@ public sealed class StaffAuthController(
                 "staff.refresh",
                 "denied",
                 actorId: rotation.StaffId,
-                actorRole: FormatRoles(staff?.Roles ?? rotation.RolesSnapshot),
-                facilityId: staff?.FacilityId ?? rotation.FacilityIdSnapshot,
+                actorRole: FormatRoles(rotation.RolesSnapshot),
+                facilityId: rotation.FacilityIdSnapshot,
                 details: "Staff account inactive."), cancellationToken);
 
             return Unauthorized();
         }
 
-        var roles = AuthorizationRoles.NormalizeStaffRoles(staff.Roles);
+        var membershipId = rotation.MembershipIdSnapshot;
+        var membership = membershipId is { } snapshotMembershipId
+            ? staff.Memberships.FirstOrDefault(item => item.Id == snapshotMembershipId)
+            : null;
+        var roles = membership is null
+            ? []
+            : AuthorizationRoles.NormalizeStaffRoles(membership.Roles);
         var snapshotRoles = AuthorizationRoles.NormalizeStaffRoles(rotation.RolesSnapshot);
-        if (!roles.SequenceEqual(snapshotRoles, StringComparer.Ordinal) ||
-            staff.FacilityId != rotation.FacilityIdSnapshot)
+
+        if (membership is null ||
+            membership.StaffUserId != staff.Id ||
+            !string.Equals(membership.Status, StaffMembershipStatuses.Active, StringComparison.Ordinal) ||
+            membership.FacilityId != rotation.FacilityIdSnapshot ||
+            !roles.SequenceEqual(snapshotRoles, StringComparer.Ordinal) ||
+            roles.Length == 0)
         {
-            await refreshTokenService.RevokeAllForStaffAsync(staff.Id, cancellationToken);
+            if (membershipId is { } revokeMembershipId)
+            {
+                await refreshTokenService.RevokeAllForMembershipAsync(revokeMembershipId, cancellationToken);
+            }
             await auditLogger.RecordAsync(AuditEvent.Create(
                 timeProvider.GetUtcNow(),
                 "staff.refresh",
                 "denied",
                 actorId: staff.Id,
-                actorRole: FormatRoles(staff.Roles),
-                facilityId: staff.FacilityId,
+                actorRole: FormatRoles(roles.Length > 0 ? roles : rotation.RolesSnapshot),
+                facilityId: membership?.FacilityId ?? rotation.FacilityIdSnapshot,
                 details: "Staff role or facility changed; refresh tokens revoked."), cancellationToken);
 
             return Unauthorized();
         }
 
-        var facility = await facilityDirectory.GetAsync(staff.FacilityId, cancellationToken);
+        var facility = await facilityDirectory.GetAsync(membership.FacilityId, cancellationToken);
         if (facility is null ||
+            !string.Equals(facility.Status, "Verified", StringComparison.Ordinal) ||
             !string.Equals(facility.Name, rotation.FacilityNameSnapshot, StringComparison.Ordinal) ||
             !string.Equals(facility.Type, rotation.FacilityTypeSnapshot, StringComparison.Ordinal))
         {
-            await refreshTokenService.RevokeAllForStaffAsync(staff.Id, cancellationToken);
+            await refreshTokenService.RevokeAllForMembershipAsync(membership.Id, cancellationToken);
             await auditLogger.RecordAsync(AuditEvent.Create(
                 timeProvider.GetUtcNow(),
                 "staff.refresh",
                 "denied",
                 actorId: staff.Id,
                 actorRole: FormatRoles(roles),
-                facilityId: staff.FacilityId,
+                facilityId: membership.FacilityId,
                 details: "Staff facility metadata changed; refresh tokens revoked."), cancellationToken);
             return Unauthorized();
         }
 
         var token = tokenService.CreateStaffToken(
             staff,
+            membership,
             rotation.RefreshToken.IssuedAt,
             facility.Name,
             facility.Type);
@@ -247,7 +347,7 @@ public sealed class StaffAuthController(
             rotation.IsGraceReplay ? "grace-replay" : "rotated",
             actorId: staff.Id,
             actorRole: FormatRoles(roles),
-            facilityId: staff.FacilityId,
+            facilityId: membership.FacilityId,
             details: rotation.IsGraceReplay ? "Grace window returned the previously rotated pair." : null),
             cancellationToken);
 
@@ -258,7 +358,7 @@ public sealed class StaffAuthController(
             ExpiresAt = token.ExpiresAt,
             Role = roles[0],
             Roles = roles,
-            FacilityId = staff.FacilityId,
+            FacilityId = membership.FacilityId,
             FacilityName = facility.Name,
             FacilityType = facility.Type,
             FullName = staff.FullName,
@@ -294,6 +394,99 @@ public sealed class StaffAuthController(
         return NoContent();
     }
 
+    [HttpPost("invite/accept")]
+    [AllowAnonymous]
+    public async Task<IActionResult> AcceptInvite(
+        [FromBody] StaffInviteAcceptDTO dto,
+        CancellationToken cancellationToken)
+    {
+        var staff = await staffUserStore.FindByPhoneAsync(dto.PhoneNumber, cancellationToken);
+        var now = timeProvider.GetUtcNow();
+        if (staff is null ||
+            !staff.IsActive ||
+            staff.InviteConsumedAt is not null ||
+            staff.InviteExpiresAt is null ||
+            staff.InviteExpiresAt <= now ||
+            !StaffOnboarding.VerifySecret(dto.InviteCode, staff.InviteCodeHash) ||
+            !HasVerifiedActiveMembership(staff))
+        {
+            await auditLogger.RecordAsync(AuditEvent.Create(
+                now,
+                "staff.invite",
+                "denied",
+                actorId: staff?.Id,
+                actorRole: FormatAccountRoles(staff),
+                details: "Invalid or expired invite."), cancellationToken);
+            return Problem(
+                title: "Invite is invalid or expired.",
+                detail: "Request a new staff invite or use the temporary-password fallback.",
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        staff.PasswordHash = passwordHasher.Hash(dto.NewPassword);
+        staff.MustChangePassword = false;
+        staff.TemporaryPasswordExpiresAt = null;
+        staff.InviteCodeHash = null;
+        staff.InviteExpiresAt = null;
+        staff.InviteConsumedAt = now;
+        await staffUserStore.UpdateAsync(staff, cancellationToken);
+        await refreshTokenService.RevokeAllForStaffAsync(staff.Id, cancellationToken);
+        await auditLogger.RecordAsync(AuditEvent.Create(
+            now,
+            "staff.invite",
+            "accepted",
+            actorId: staff.Id,
+            actorRole: FormatAccountRoles(staff),
+            details: "Staff set their own password; two-step login is required."), cancellationToken);
+
+        return NoContent();
+    }
+
+    [HttpPost("temporary-password/change")]
+    [AllowAnonymous]
+    public async Task<IActionResult> ChangeTemporaryPassword(
+        [FromBody] TemporaryPasswordChangeDTO dto,
+        CancellationToken cancellationToken)
+    {
+        var staff = await staffUserStore.FindByPhoneAsync(dto.PhoneNumber, cancellationToken);
+        var now = timeProvider.GetUtcNow();
+        var temporaryPasswordValid = staff is not null &&
+            passwordHasher.Verify(dto.TemporaryPassword, staff.PasswordHash);
+        if (staff is null ||
+            !staff.IsActive ||
+            !temporaryPasswordValid ||
+            !staff.MustChangePassword ||
+            staff.TemporaryPasswordExpiresAt is null ||
+            staff.TemporaryPasswordExpiresAt <= now)
+        {
+            await auditLogger.RecordAsync(AuditEvent.Create(
+                now,
+                "staff.temporary-password",
+                "denied",
+                actorId: staff?.Id,
+                actorRole: FormatAccountRoles(staff),
+                details: "Invalid or expired temporary password."), cancellationToken);
+            return Unauthorized();
+        }
+
+        staff.PasswordHash = passwordHasher.Hash(dto.NewPassword);
+        staff.MustChangePassword = false;
+        staff.TemporaryPasswordExpiresAt = null;
+        staff.InviteCodeHash = null;
+        staff.InviteExpiresAt = null;
+        await staffUserStore.UpdateAsync(staff, cancellationToken);
+        await refreshTokenService.RevokeAllForStaffAsync(staff.Id, cancellationToken);
+        await auditLogger.RecordAsync(AuditEvent.Create(
+            now,
+            "staff.temporary-password",
+            "changed",
+            actorId: staff.Id,
+            actorRole: FormatAccountRoles(staff),
+            details: "Single-use temporary password replaced; two-step login is now required."), cancellationToken);
+
+        return NoContent();
+    }
+
     [HttpPost("password-reset")]
     [AllowAnonymous]
     public async Task<IActionResult> RequestPasswordReset(
@@ -301,7 +494,7 @@ public sealed class StaffAuthController(
         CancellationToken cancellationToken)
     {
         var staff = await staffUserStore.FindByPhoneAsync(dto.PhoneNumber, cancellationToken);
-        if (staff is null)
+        if (staff is null || !staff.IsActive || !HasVerifiedActiveMembership(staff))
         {
             // Do not reveal whether the phone number belongs to a staff account.
             return Accepted();
@@ -318,8 +511,7 @@ public sealed class StaffAuthController(
             "staff.password-reset",
             "requested",
             actorId: staff.Id,
-            actorRole: FormatRoles(staff.Roles),
-            facilityId: staff.FacilityId), cancellationToken);
+            actorRole: FormatAccountRoles(staff)), cancellationToken);
 
         return Accepted(new MfaChallengeResponseDTO
         {
@@ -340,13 +532,22 @@ public sealed class StaffAuthController(
             return VerificationFailure(verification.Status);
         }
 
-        var staff = await staffUserStore.GetAsync(verification.SubjectId!.Value, cancellationToken);
-        if (staff is null || !staff.IsActive)
+        if (verification.SubjectId is not { } staffId)
+        {
+            return Unauthorized();
+        }
+
+        var staff = await staffUserStore.GetAsync(staffId, cancellationToken);
+        if (staff is null || !staff.IsActive || !HasVerifiedActiveMembership(staff))
         {
             return Unauthorized();
         }
 
         staff.PasswordHash = passwordHasher.Hash(dto.NewPassword);
+        staff.MustChangePassword = false;
+        staff.TemporaryPasswordExpiresAt = null;
+        staff.InviteCodeHash = null;
+        staff.InviteExpiresAt = null;
         await staffUserStore.UpdateAsync(staff, cancellationToken);
         await refreshTokenService.RevokeAllForStaffAsync(staff.Id, cancellationToken);
         await auditLogger.RecordAsync(AuditEvent.Create(
@@ -354,11 +555,45 @@ public sealed class StaffAuthController(
             "staff.password-reset",
             "completed",
             actorId: staff.Id,
-            actorRole: FormatRoles(staff.Roles),
-            facilityId: staff.FacilityId), cancellationToken);
+            actorRole: FormatAccountRoles(staff)), cancellationToken);
 
         return NoContent();
     }
+
+    private static bool HasVerifiedActiveMembership(StaffUser staff) =>
+        staff.ActiveMemberships.Any(membership =>
+            membership.Roles.Count > 0 &&
+            AuthorizationRoles.NormalizeStaffRoles(membership.Roles).Length > 0);
+
+    private async Task<List<EligibleMembership>> GetEligibleMembershipsAsync(
+        StaffUser staff,
+        CancellationToken cancellationToken)
+    {
+        var eligible = new List<EligibleMembership>();
+        foreach (var membership in staff.ActiveMemberships)
+        {
+            var roles = AuthorizationRoles.NormalizeStaffRoles(membership.Roles);
+            if (roles.Length == 0)
+            {
+                continue;
+            }
+
+            var facility = await facilityDirectory.GetAsync(membership.FacilityId, cancellationToken);
+            if (facility is null || !string.Equals(facility.Status, "Verified", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            eligible.Add(new EligibleMembership(membership, roles, facility));
+        }
+
+        return eligible;
+    }
+
+    private static string? FormatAccountRoles(StaffUser? staff) =>
+        staff is null
+            ? null
+            : FormatRoles(staff.Memberships.SelectMany(membership => membership.Roles));
 
     private static string FormatRoles(IEnumerable<string>? roles) =>
         AuthorizationRoles.FormatRoleSnapshot(roles);
@@ -390,4 +625,9 @@ public sealed class StaffAuthController(
             title: "The verification code is invalid.",
             statusCode: StatusCodes.Status400BadRequest)
     };
+
+    private sealed record EligibleMembership(
+        StaffFacilityMembership Membership,
+        string[] Roles,
+        FacilitySummary Facility);
 }

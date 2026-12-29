@@ -2,11 +2,14 @@ using FydaHealth.Api.Common;
 using FydaHealth.Api.Modules.ClinicalRecords.DTOs;
 using FydaHealth.Api.Modules.Intake.DTOs;
 using FydaHealth.Api.Modules.ClinicalRecords.Services;
+using FaydHealth.Api.Shared.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace FydaHealth.Api.Modules.Audit.Controllers;
 
 [ApiController]
+[Authorize(Roles = AuthorizationRoles.Admin)]
 [Route("api/audit-logs")]
 public sealed class AuditLogsController(IClinicalRecordsService service) : ControllerBase
 {

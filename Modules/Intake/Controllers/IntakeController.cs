@@ -2,7 +2,10 @@ using FydaHealth.Api.Common;
 using FydaHealth.Api.Modules.ClinicalRecords.DTOs;
 using FydaHealth.Api.Modules.Intake.DTOs;
 using FydaHealth.Api.Modules.ClinicalRecords.Services;
+using FaydHealth.Api.Modules.IdentityConsent.Models;
 using FaydHealth.Api.Modules.IdentityConsent.Services;
+using FaydHealth.Api.Shared.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace FydaHealth.Api.Modules.Intake.Controllers;
@@ -11,6 +14,7 @@ namespace FydaHealth.Api.Modules.Intake.Controllers;
 /// visit, recording vitals, routing to a doctor, and the doctor queue. All routes are
 /// Consent=Yes except registration; a FAN is only ever accepted in a request BODY.</summary>
 [ApiController]
+[Authorize(Policy = AuthorizationPolicies.Staff)]
 [Route("api/v1")]
 public sealed class IntakeController(IClinicalRecordsService service, IStaffUserStore staffUserStore) : ControllerBase
 {
@@ -29,20 +33,24 @@ public sealed class IntakeController(IClinicalRecordsService service, IStaffUser
         var actor = ActorContext.FromHttp(HttpContext);
         if (!actor.IsRole("Nurse", "Doctor"))
             throw new ClinicalRecordException(403, "Only nurses and doctors may list facility doctors.");
-        if (string.IsNullOrWhiteSpace(actor.FacilityId))
+        if (!Guid.TryParse(actor.FacilityId, out var facilityId))
             throw new ClinicalRecordException(400, "Facility ID is required.");
 
         var doctors = (await staffUserStore.ListAsync(cancellationToken))
-            .Where(user => user.IsActive
-                && user.Roles.Any(role => ActorContext.NormalizeRole(role) == "Doctor")
-                && user.FacilityId.ToString().Equals(actor.FacilityId.Trim(), StringComparison.OrdinalIgnoreCase))
-            .OrderBy(user => user.FullName, StringComparer.OrdinalIgnoreCase)
-            .Select(user => new DoctorSummaryDto
-            {
-                DoctorId = user.Id.ToString(),
-                FullName = user.FullName,
-                FacilityId = user.FacilityId.ToString()
-            }).ToList();
+            .SelectMany(user => user.Memberships
+                .Where(membership =>
+                    user.IsActive &&
+                    membership.FacilityId == facilityId &&
+                    string.Equals(membership.Status, StaffMembershipStatuses.Active, StringComparison.Ordinal) &&
+                    membership.Roles.Any(role => ActorContext.NormalizeRole(role) == "Doctor"))
+                .Select(membership => new DoctorSummaryDto
+                {
+                    DoctorId = user.Id.ToString(),
+                    FullName = user.FullName,
+                    FacilityId = membership.FacilityId.ToString()
+                }))
+            .OrderBy(doctor => doctor.FullName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
         return Ok(ApiResponse<IReadOnlyList<DoctorSummaryDto>>.Ok(doctors));
     }
 
@@ -71,7 +79,7 @@ public sealed class IntakeController(IClinicalRecordsService service, IStaffUser
     [ProducesResponseType(typeof(ApiResponse<VisitDto>), StatusCodes.Status201Created)]
     public async Task<ActionResult<ApiResponse<VisitDto>>> OpenVisit(OpenVisitRequest request)
     {
-        var actor = ActorContext.FromHttp(HttpContext, request.NurseId, request.DoctorId);
+        var actor = ActorContext.FromHttp(HttpContext);
         var visit = await service.OpenVisit(request, actor, Ip(), HttpContext.RequestAborted);
         return Created($"/api/v1/visits/{visit.VisitId}", ApiResponse<VisitDto>.Ok(visit));
     }
@@ -81,7 +89,7 @@ public sealed class IntakeController(IClinicalRecordsService service, IStaffUser
     [ProducesResponseType(typeof(ApiResponse<VitalsDto>), StatusCodes.Status201Created)]
     public async Task<ActionResult<ApiResponse<VitalsDto>>> RecordVitals(Guid visitId, RecordVitalsRequest request)
     {
-        var actor = ActorContext.FromHttp(HttpContext, request.RecordedBy);
+        var actor = ActorContext.FromHttp(HttpContext);
         var vitals = await service.RecordVitals(visitId, request, actor, Ip(), HttpContext.RequestAborted);
         return Created($"/api/v1/visits/{visitId}/vitals", ApiResponse<VitalsDto>.Ok(vitals));
     }
@@ -90,7 +98,7 @@ public sealed class IntakeController(IClinicalRecordsService service, IStaffUser
     [HttpPost("visits/{visitId:guid}/route")]
     public async Task<ActionResult<ApiResponse<VisitDto>>> RouteVisit(Guid visitId, RouteVisitRequest request)
     {
-        var actor = ActorContext.FromHttp(HttpContext, request.RoutedBy);
+        var actor = ActorContext.FromHttp(HttpContext);
         return Ok(ApiResponse<VisitDto>.Ok(await service.RouteVisit(visitId, request, actor, Ip(), HttpContext.RequestAborted)));
     }
 
@@ -104,5 +112,5 @@ public sealed class IntakeController(IClinicalRecordsService service, IStaffUser
 
     [HttpGet("doctors/{doctorId}/queue")]
     public async Task<ActionResult<ApiResponse<IReadOnlyList<DoctorQueueItemDto>>>> DoctorQueue(string doctorId)
-        => Ok(ApiResponse<IReadOnlyList<DoctorQueueItemDto>>.Ok(await service.GetDoctorQueue(doctorId, ActorContext.FromHttp(HttpContext, doctorId), Ip(), HttpContext.RequestAborted)));
+        => Ok(ApiResponse<IReadOnlyList<DoctorQueueItemDto>>.Ok(await service.GetDoctorQueue(doctorId, ActorContext.FromHttp(HttpContext), Ip(), HttpContext.RequestAborted)));
 }

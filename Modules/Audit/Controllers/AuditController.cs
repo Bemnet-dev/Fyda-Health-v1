@@ -7,28 +7,13 @@ using Microsoft.AspNetCore.Mvc;
 namespace FydaHealth.Api.Modules.Audit.Controllers;
 
 [ApiController]
+[Authorize(Roles = AuthorizationRoles.Admin)]
 [Route("api/v1/audit")]
 public sealed class AuditController(IAuditService audit) : ControllerBase
 {
     private static readonly string[] AlertStatuses = ["Open", "Acknowledged", "Resolved"];
 
     private string Ip => HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-
-    /// <summary>
-    /// Ingest an audit event from another module (Dev 4 Prescriptions/Pharmacy).
-    /// Matches their AuditApiClient contract exactly. Returns 202 Accepted.
-    /// Internal — no auth required for module-to-module ingest.
-    /// </summary>
-    [HttpPost("events")]
-    [AllowAnonymous]
-    public async Task<ActionResult<AuditEventDto>> Ingest([FromBody] IngestAuditEventRequest request, CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(request.Action))
-            return BadRequest(new { message = "Action is required." });
-
-        var evt = await audit.IngestAsync(request, cancellationToken);
-        return Accepted(evt);
-    }
 
     /// <summary>Query audit events (merged from all modules). Super Admin only.</summary>
     [HttpGet("events")]

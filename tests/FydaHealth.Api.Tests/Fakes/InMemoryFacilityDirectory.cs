@@ -23,4 +23,10 @@ public sealed class InMemoryFacilityDirectory : IFacilityDirectory
     {
         _facilities[facilityId] = new FacilitySummary(facilityId, name, type, "Verified");
     }
+
+    public void SetStatus(Guid facilityId, string status)
+    {
+        var existing = _facilities[facilityId];
+        _facilities[facilityId] = new FacilitySummary(existing.FacilityId, existing.Name, existing.Type, status);
+    }
 }
