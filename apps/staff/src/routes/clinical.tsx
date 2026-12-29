@@ -4,22 +4,14 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import {
   Building2,
   CalendarDays,
-  FileCheck2,
-  FileText,
   FlaskConical,
   Stethoscope,
   Users,
 } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { DoctorAnalyticsPanel } from '../components/doctor/analytics'
 import { PatientPanel } from '../components/doctor/patient-panel'
 import { QueueTable } from '../components/doctor/queue-table'
-import {
-  DEMO_ANALYTICS,
-  DEMO_ATTENTION,
-  DEMO_DASHBOARD_STATS,
-  type AttentionItem,
-} from '../lib/doctor-dashboard-data'
+import { abnormalVitalCount } from '../lib/doctor-dashboard-data'
 import { useDoctorQueue } from '../lib/doctor-queue'
 import { requireDoctor } from '../lib/doctor-route'
 import { useStaffSession } from '../lib/session'
@@ -58,41 +50,6 @@ function StatCard({ label, value, icon, tone = 'blue' }: StatCardProps) {
         {value}
       </p>
     </article>
-  )
-}
-
-function Ring({ value }: { value: number }) {
-  const radius = 16
-  const circumference = 2 * Math.PI * radius
-
-  return (
-    <svg
-      aria-hidden="true"
-      width="42"
-      height="42"
-      viewBox="0 0 42 42"
-      className="-rotate-90"
-    >
-      <circle
-        cx="21"
-        cy="21"
-        r={radius}
-        fill="none"
-        strokeWidth="5"
-        stroke="#E6F5FF"
-      />
-      <circle
-        cx="21"
-        cy="21"
-        r={radius}
-        fill="none"
-        strokeWidth="5"
-        strokeLinecap="round"
-        stroke="#0099FF"
-        strokeDasharray={circumference}
-        strokeDashoffset={circumference * (1 - value)}
-      />
-    </svg>
   )
 }
 
@@ -143,75 +100,6 @@ function doctorInitials(name: string) {
   )
 }
 
-function AttentionPanel({ items }: { items: readonly AttentionItem[] }) {
-  const { t } = useTranslation()
-
-  return (
-    <section
-      aria-labelledby="attention-heading"
-      className="min-w-0 overflow-hidden rounded-3xl border border-white/90 bg-[#FDFDFE]/95 shadow-[0_12px_32px_rgba(0,153,255,0.05)]"
-    >
-      <div className="flex items-center justify-between gap-2 px-5 pt-4 pb-2">
-        <div>
-          <h2
-            id="attention-heading"
-            className="text-sm font-semibold text-slate-900"
-          >
-            {t('doctor.needsAttention')}
-          </h2>
-          <p className="text-xs text-slate-500">
-            {t('doctor.needsAttentionDescription')}
-          </p>
-        </div>
-        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">
-          {items.length}
-        </span>
-      </div>
-      <ul className="px-5 pb-2">
-        {items.map((item) => (
-          <li
-            key={item.id}
-            className="flex gap-3 border-t border-[#E4F0F8] py-3 first:border-t-0"
-          >
-            <span
-              aria-hidden="true"
-              className={
-                item.kind === 'lab'
-                  ? 'mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700'
-                  : 'mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl bg-[#E6F5FF] text-[#0077CC]'
-              }
-            >
-              {item.kind === 'lab' ? (
-                <FlaskConical className="size-4" />
-              ) : (
-                <FileText className="size-4" />
-              )}
-            </span>
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-slate-900">
-                {item.patientName}
-              </p>
-              <p className="text-xs text-slate-600">{item.detail}</p>
-              <p
-                className={
-                  item.kind === 'lab'
-                    ? 'mt-0.5 text-xs font-medium text-amber-800'
-                    : 'mt-0.5 text-xs font-medium text-[#0077CC]'
-                }
-              >
-                {item.kind === 'lab'
-                  ? t('doctor.labReady')
-                  : t('doctor.unsealedVisit')}{' '}
-                · {t('doctor.minutesAgo', { count: item.minutesAgo })}
-              </p>
-            </div>
-          </li>
-        ))}
-      </ul>
-    </section>
-  )
-}
-
 function DoctorDashboardPage() {
   const { t, i18n } = useTranslation()
   const session = useStaffSession()
@@ -219,16 +107,11 @@ function DoctorDashboardPage() {
   const { patients, isLoading, error, refetch } = useDoctorQueue()
   const selectedPatient = patients[0] ?? null
   const doctorName = session?.fullName ?? t('doctor.doctor')
-  const facilityName = session?.facilityName ?? 'Fyda Health Central'
+  const facilityName = session?.facilityName ?? ''
   const dateLabel = new Intl.DateTimeFormat(
     i18n.language === 'am' ? 'am-ET' : 'en-GB',
     { weekday: 'long', day: 'numeric', month: 'long' },
   ).format(new Date())
-  const attentionShare = Math.min(
-    1,
-    DEMO_ATTENTION.length / Math.max(1, DEMO_ATTENTION.length + patients.length),
-  )
-
   return (
     <div className="relative mx-auto w-full max-w-[1500px] overflow-hidden rounded-[30px] border border-[#D6EAF8] bg-gradient-to-br from-[#FDFDFE] via-[#FDFDFE] to-[#F2FAFF] shadow-[0_28px_80px_rgba(0,153,255,0.08)]">
       <div
@@ -283,39 +166,24 @@ function DoctorDashboardPage() {
       </header>
 
       <div className="relative grid gap-4 p-4 sm:p-6">
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <StatCard
             label={t('doctor.waiting')}
-            value={DEMO_DASHBOARD_STATS.waiting}
+            value={patients.length}
             icon={<Users className="size-4" />}
           />
           <StatCard
-            label={t('doctor.inConsultation')}
-            value={DEMO_DASHBOARD_STATS.inConsultation}
+            label={t('doctor.waitingLong')}
+            value={patients.filter((p) => p.minutesWaiting >= 30).length}
             icon={<Stethoscope className="size-4" />}
-          />
-          <StatCard
-            label={t('doctor.labResultsReady')}
-            value={DEMO_DASHBOARD_STATS.labResultsReady}
-            icon={<FlaskConical className="size-4" />}
             tone="amber"
           />
           <StatCard
-            label={t('doctor.sealedToday')}
-            value={DEMO_DASHBOARD_STATS.sealedToday}
-            icon={<FileCheck2 className="size-4" />}
+            label={t('doctor.withAbnormalVitals')}
+            value={patients.filter((p) => abnormalVitalCount(p) > 0).length}
+            icon={<FlaskConical className="size-4" />}
+            tone="amber"
           />
-          <div className="col-span-2 flex flex-col justify-between rounded-2xl border border-[#E4F0F8] bg-[#FDFDFE] p-4 shadow-[0_8px_24px_rgba(0,153,255,0.04)] lg:col-span-1">
-            <div className="text-xs font-medium text-slate-600">
-              {t('doctor.needsAttention')}
-            </div>
-            <div className="mt-1 flex items-end justify-between gap-2">
-              <span className="text-[26px] font-semibold tracking-[-0.03em] tabular-nums text-slate-900">
-                {DEMO_ATTENTION.length}
-              </span>
-              <Ring value={attentionShare} />
-            </div>
-          </div>
         </div>
 
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
@@ -365,12 +233,9 @@ function DoctorDashboardPage() {
                 />
               )}
             </Panel>
-
-            <DoctorAnalyticsPanel analytics={DEMO_ANALYTICS} />
           </div>
 
           <div className="flex flex-col gap-4 xl:sticky xl:top-4 xl:self-start">
-            <AttentionPanel items={DEMO_ATTENTION} />
             <PatientPanel patient={selectedPatient} />
           </div>
         </div>

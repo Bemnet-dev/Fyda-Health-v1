@@ -1,18 +1,12 @@
 import { useTranslation } from '@fyda/i18n'
 import {
-  ArrowDownRight,
-  ArrowUpRight,
   Clock,
-  FlaskConical,
-  Minus,
   Pill,
   TriangleAlert,
 } from 'lucide-react'
-import { useState } from 'react'
 import { formatCountdown, useCountdown } from '../../lib/countdown'
 import {
   calculateAge,
-  type LabTrend,
   type QueuePatient,
 } from '../../lib/doctor-dashboard-data'
 
@@ -50,19 +44,9 @@ function ConsentTimer({
   )
 }
 
-function DemoConsentTimer({ seconds }: { seconds: number }) {
-  const [expiresAt] = useState(() =>
-    new Date(Date.now() + seconds * 1000).toISOString(),
-  )
-  return <ConsentTimer expiresAt={expiresAt} />
-}
-
 function ConsentStatus({ patient }: { patient: QueuePatient }) {
   const { t } = useTranslation()
 
-  if (patient.consentExpiresAt === undefined) {
-    return <DemoConsentTimer seconds={patient.consentSecondsLeft} />
-  }
   if (patient.consentExpiresAt) {
     return (
       <ConsentTimer
@@ -77,32 +61,6 @@ function ConsentStatus({ patient }: { patient: QueuePatient }) {
       <Clock aria-hidden="true" className="size-4 shrink-0" />
       <span>{t('doctor.consentUnavailable')}</span>
     </div>
-  )
-}
-
-function TrendIcon({ trend }: { trend: LabTrend }) {
-  const { t } = useTranslation()
-  if (trend.direction === 'up') {
-    return (
-      <>
-        <ArrowUpRight aria-hidden="true" className="size-4 shrink-0" />
-        <span className="sr-only">{t('doctor.trendUp')}</span>
-      </>
-    )
-  }
-  if (trend.direction === 'down') {
-    return (
-      <>
-        <ArrowDownRight aria-hidden="true" className="size-4 shrink-0" />
-        <span className="sr-only">{t('doctor.trendDown')}</span>
-      </>
-    )
-  }
-  return (
-    <>
-      <Minus aria-hidden="true" className="size-4 shrink-0" />
-      <span className="sr-only">{t('doctor.trendFlat')}</span>
-    </>
   )
 }
 
@@ -189,58 +147,15 @@ export function PatientPanel({ patient }: PatientPanelProps) {
           </ul>
         ) : (
           <p className="mt-2 text-sm text-slate-600">
-            {t('doctor.noMedicines')}
+            {t(
+              patient.medicinesUnavailable
+                ? 'doctor.medicinesUnavailable'
+                : 'doctor.noMedicines',
+            )}
           </p>
         )}
       </section>
 
-      <section aria-labelledby="patient-trends-heading">
-        <h3
-          id="patient-trends-heading"
-          className="flex items-center gap-2 text-sm font-semibold text-slate-900"
-        >
-          <FlaskConical
-            aria-hidden="true"
-            className="size-4 shrink-0 text-[#0066B3]"
-          />
-          {t('doctor.recentLabTrends')}
-        </h3>
-        {patient.labTrends.length > 0 ? (
-          <ul className="mt-2 space-y-2">
-            {patient.labTrends.map((trend) => (
-              <li
-                key={trend.name}
-                className={
-                  trend.abnormal
-                    ? 'rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-amber-950'
-                    : 'rounded-xl border border-[#E4F0F8] bg-[#F8FCFF] px-3 py-2 text-slate-800'
-                }
-              >
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-sm font-medium">{trend.name}</span>
-                  {trend.abnormal ? (
-                    <span className="text-xs font-medium text-amber-800">
-                      {t('doctor.abnormal')}
-                    </span>
-                  ) : null}
-                </div>
-                <p className="mt-0.5 flex items-center gap-1.5 text-xs">
-                  <span className="text-slate-600">{trend.previous}</span>
-                  <span aria-hidden="true" className="text-slate-400">
-                    →
-                  </span>
-                  <span className="font-medium">{trend.current}</span>
-                  <TrendIcon trend={trend} />
-                </p>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="mt-2 text-sm text-slate-600">
-            {t('doctor.noLabTrends')}
-          </p>
-        )}
-      </section>
     </aside>
   )
 }

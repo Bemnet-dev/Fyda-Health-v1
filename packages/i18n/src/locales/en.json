@@ -440,8 +440,8 @@
     "busiestHoursCaption": "Visits by hour of day",
     "busiestHoursSummary": "Bar chart of visits by hour; busiest at {{hour}} with {{visits}} visits.",
     "topDiagnoses": "Top diagnoses",
-    "labPageDescription": "Results released to you and ready for review.",
-    "rxPageDescription": "Prescriptions you have issued and their dispensing status.",
+    "labPageDescription": "Results for the patients currently in your queue.",
+    "rxPageDescription": "Prescriptions for the patients currently in your queue.",
     "test": "Test",
     "result": "Result",
     "flagLabel": "Flag",
@@ -463,7 +463,12 @@
       "temp": "Temp",
       "spo2": "SpO2",
       "pulse": "Pulse"
-    }
+    },
+    "waitingLong": "Waiting 30+ minutes",
+    "withAbnormalVitals": "Abnormal vitals",
+    "noLabResults": "No lab results for patients in your queue.",
+    "noPrescriptions": "No prescriptions for patients in your queue.",
+    "medicinesUnavailable": "Medicines could not be loaded. Check patient consent."
   },
   "visitWorkspace": {
     "activeSchedules": "Active schedules",
@@ -851,13 +856,14 @@
       "ordered": "Ordered",
       "inProgress": "In progress",
       "resultedToday": "Resulted today",
-      "corrections": "Corrections"
+      "corrections": "Corrections",
+      "urgent": "Urgent"
     },
     "list": {
       "openTitle": "Open lab orders",
       "openDescription": "Oldest orders appear first.",
       "completedTitle": "Completed results",
-      "completedDescription": "Final results issued today. Original results stay visible.",
+      "completedDescription": "Newest orders first. Original results stay visible.",
       "correctionsTitle": "Corrections",
       "correctionsDescription": "Results with a correction on file.",
       "count": "{{count}} orders",
@@ -915,7 +921,8 @@
       "saved": "Result saved",
       "notified": "Doctor notified",
       "valueRequired": "Enter a result value.",
-      "valueInvalid": "Enter a numeric result value."
+      "valueInvalid": "Enter a numeric result value.",
+      "reportTooLarge": "The file is larger than 10 MB."
     },
     "finished": {
       "region": "Finished result",
@@ -931,7 +938,9 @@
       "correctionNote": "Original result stays visible",
       "correctionAdded": "Correction added",
       "saveCorrection": "Save correction",
-      "cancelCorrection": "Cancel"
+      "cancelCorrection": "Cancel",
+      "reason": "Reason for correction",
+      "reportError": "The report could not be downloaded."
     }
   },
   "admin": {
@@ -1022,5 +1031,12 @@
       "signOut": "Sign out",
       "refreshError": "Refresh failed."
     }
+  },
+  "patientLookup": {
+    "label": "Fayda ID",
+    "submit": "Find patient",
+    "result": "Patient found",
+    "noVisits": "No earlier visits at this facility.",
+    "doctors": "Doctors at this facility"
   }
 }

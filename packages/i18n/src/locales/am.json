@@ -440,8 +440,8 @@
     "busiestHoursCaption": "በሰዓት የተከፋፈሉ ጉብኝቶች",
     "busiestHoursSummary": "በሰዓት የተከፋፈሉ ጉብኝቶች አሞሌ ገበታ፤ ከፍተኛው በ{{hour}} ሰዓት {{visits}} ጉብኝቶች።",
     "topDiagnoses": "ከፍተኛ የምርመራ ውጤቶች",
-    "labPageDescription": "ለእርስዎ የተለቀቁ እና ለመገምገም ዝግጁ የሆኑ ውጤቶች።",
-    "rxPageDescription": "ያወጡት ማዘዣዎች እና የማሰራጨት ሁኔታ።",
+    "labPageDescription": "አሁን በሰልፍዎ ላሉ ታካሚዎች ውጤቶች።",
+    "rxPageDescription": "አሁን በሰልፍዎ ላሉ ታካሚዎች የመድኃኒት ትዕዛዞች።",
     "test": "ምርመራ",
     "result": "ውጤት",
     "flagLabel": "ምልክት",
@@ -463,7 +463,12 @@
       "temp": "የሙቀት መጠን",
       "spo2": "SpO2",
       "pulse": "የልብ ትርታ"
-    }
+    },
+    "waitingLong": "ከ30 ደቂቃ በላይ እየጠበቁ",
+    "withAbnormalVitals": "ያልተለመደ የሕይወት ምልክት",
+    "noLabResults": "በሰልፍዎ ላሉ ታካሚዎች የላብራቶሪ ውጤት የለም።",
+    "noPrescriptions": "በሰልፍዎ ላሉ ታካሚዎች የመድኃኒት ትዕዛዝ የለም።",
+    "medicinesUnavailable": "መድኃኒቶችን ማሳየት አልተቻለም። የታካሚውን ፈቃድ ያረጋግጡ።"
   },
   "visitWorkspace": {
     "activeSchedules": "ንቁ የመድሃኒት መርሃ ግብሮች",
@@ -851,13 +856,14 @@
       "ordered": "የታዘዙ",
       "inProgress": "በሂደት ላይ",
       "resultedToday": "ዛሬ ውጤት የተሰጣቸው",
-      "corrections": "ማስተካከያዎች"
+      "corrections": "ማስተካከያዎች",
+      "urgent": "አስቸኳይ"
     },
     "list": {
       "openTitle": "ክፍት የላቦራቶሪ ትዕዛዞች",
       "openDescription": "የቆዩ ትዕዛዞች መጀመሪያ ይታያሉ።",
       "completedTitle": "የተጠናቀቁ ውጤቶች",
-      "completedDescription": "ዛሬ የወጡ የመጨረሻ ውጤቶች። የመጀመሪያው ውጤት ይታያል።",
+      "completedDescription": "አዳዲሶቹ ትዕዛዞች ቀድመው ይታያሉ። የመጀመሪያ ውጤቶች እንደታዩ ይቆያሉ።",
       "correctionsTitle": "ማስተካከያዎች",
       "correctionsDescription": "ማስተካከያ ያላቸው ውጤቶች።",
       "count": "{{count}} ትዕዛዞች",
@@ -915,7 +921,8 @@
       "saved": "ውጤቱ ተቀምጧል",
       "notified": "ሐኪሙ ተቀብሏል",
       "valueRequired": "የውጤት እሴት ያስገቡ።",
-      "valueInvalid": "የቁጥር የውጤት እሴት ያስገቡ።"
+      "valueInvalid": "የቁጥር የውጤት እሴት ያስገቡ።",
+      "reportTooLarge": "ፋይሉ ከ10 ሜባ ይበልጣል።"
     },
     "finished": {
       "region": "የተጠናቀቀ ውጤት",
@@ -931,7 +938,9 @@
       "correctionNote": "የመጀመሪያው ውጤት ይታያል",
       "correctionAdded": "ማስተካከያ ተጨምሯል",
       "saveCorrection": "ማስተካከያ አስቀምጥ",
-      "cancelCorrection": "ተወው"
+      "cancelCorrection": "ተወው",
+      "reason": "የማስተካከያ ምክንያት",
+      "reportError": "ሪፖርቱን ማውረድ አልተቻለም።"
     }
   },
   "admin": {
@@ -1022,5 +1031,12 @@
       "signOut": "ውጣ",
       "refreshError": "ማደስ አልተሳካም።"
     }
+  },
+  "patientLookup": {
+    "label": "የፋይዳ መታወቂያ",
+    "submit": "ታካሚ ፈልግ",
+    "result": "የተገኘ ታካሚ",
+    "noVisits": "በዚህ ተቋም ቀደም ያለ ጉብኝት የለም።",
+    "doctors": "በዚህ ተቋም ያሉ ሐኪሞች"
   }
 }

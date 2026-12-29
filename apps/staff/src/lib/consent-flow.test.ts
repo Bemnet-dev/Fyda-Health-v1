@@ -36,6 +36,7 @@ describe('consent approval storage', () => {
       approvalToken: prompt.approvalToken,
       patientName: prompt.patientName,
       facilityId: prompt.facilityId,
+      facilityName: prompt.facilityName,
       scope: prompt.scope,
       purpose: prompt.purpose,
       expiresAt: prompt.expiresAt,

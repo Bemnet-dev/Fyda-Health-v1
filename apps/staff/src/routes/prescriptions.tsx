@@ -1,11 +1,11 @@
 import { useTranslation } from '@fyda/i18n'
+import { useQueries } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { Pill } from 'lucide-react'
-import {
-  DEMO_PRESCRIPTIONS,
-  type PrescriptionRow,
-} from '../lib/doctor-dashboard-data'
+import { QueueRecords } from '../components/doctor/queue-records'
+import { useDoctorQueue } from '../lib/doctor-queue'
 import { requireDoctor } from '../lib/doctor-route'
+import { getMedicationHistory } from '../lib/doctor-visit-api'
 
 export const Route = createFileRoute('/prescriptions')({
   beforeLoad: () => {
@@ -14,13 +14,35 @@ export const Route = createFileRoute('/prescriptions')({
   component: PrescriptionsPage,
 })
 
-const statusKeys: Record<PrescriptionRow['status'], string> = {
-  Active: 'doctor.active',
-  'Partially dispensed': 'doctor.partiallyDispensed',
-}
-
 function PrescriptionsPage() {
   const { t } = useTranslation()
+  const queue = useDoctorQueue()
+  const histories = useQueries({
+    queries: queue.patients.map((patient) => ({
+      queryKey: ['medication-history', patient.patientId],
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        getMedicationHistory(patient.patientId, signal),
+    })),
+  })
+
+  const rows = queue.patients.flatMap((patient, index) =>
+    (histories[index]?.data?.prescriptions ?? []).flatMap((prescription) =>
+      (prescription.items ?? []).map((item) => ({
+        id: item.itemId ?? '',
+        visitId: patient.visitId,
+        patient: patient.name,
+        cells: [
+          `${item.drugName ?? ''} ${item.strength ?? ''}`,
+          item.dose,
+          item.frequency,
+          prescription.status,
+          prescription.issuedAtUtc
+            ? new Date(prescription.issuedAtUtc).toLocaleDateString()
+            : '—',
+        ],
+      })),
+    ),
+  )
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
@@ -44,71 +66,19 @@ function PrescriptionsPage() {
         </div>
       </header>
 
-      <div className="overflow-hidden rounded-2xl border border-[#D9E8F5] bg-[#FDFDFE] shadow-sm">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] border-collapse text-left text-sm">
-            <caption className="sr-only">
-              {t('doctor.rxPageDescription')}
-            </caption>
-            <thead>
-              <tr className="border-b border-[#D9E8F5] bg-[#E6F5FF]/60 text-xs font-medium tracking-wide text-[#052337] uppercase">
-                <th scope="col" className="px-4 py-3">
-                  {t('doctor.patient')}
-                </th>
-                <th scope="col" className="px-4 py-3">
-                  {t('doctor.medicine')}
-                </th>
-                <th scope="col" className="px-4 py-3">
-                  {t('doctor.dose')}
-                </th>
-                <th scope="col" className="px-4 py-3">
-                  {t('doctor.frequency')}
-                </th>
-                <th scope="col" className="px-4 py-3">
-                  {t('doctor.status')}
-                </th>
-                <th scope="col" className="px-4 py-3">
-                  {t('doctor.started')}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {DEMO_PRESCRIPTIONS.map((row) => (
-                <tr
-                  key={row.id}
-                  className="border-b border-slate-100 last:border-0"
-                >
-                  <th
-                    scope="row"
-                    className="px-4 py-3 font-medium text-slate-900"
-                  >
-                    {row.patientName}
-                  </th>
-                  <td className="px-4 py-3 font-medium text-slate-900">
-                    {row.medicine}
-                  </td>
-                  <td className="px-4 py-3 text-slate-700">{row.dose}</td>
-                  <td className="px-4 py-3 text-slate-700">{row.frequency}</td>
-                  <td className="px-4 py-3">
-                    <span
-                      className={
-                        row.status === 'Active'
-                          ? 'inline-flex rounded-full border border-[#B8DFFF] bg-[#E6F5FF] px-2 py-0.5 text-xs font-medium text-[#0066B3]'
-                          : 'inline-flex rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-900'
-                      }
-                    >
-                      {t(statusKeys[row.status])}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-slate-600">
-                    {t('doctor.daysAgo', { count: row.startedDaysAgo })}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <QueueRecords
+        columns={[
+          'doctor.medicine',
+          'doctor.dose',
+          'doctor.frequency',
+          'doctor.status',
+          'doctor.started',
+        ]}
+        rows={rows}
+        isLoading={queue.isLoading || histories.some((h) => h.isLoading)}
+        error={queue.error ?? histories.find((h) => h.error)?.error ?? null}
+        emptyKey="doctor.noPrescriptions"
+      />
     </div>
   )
 }

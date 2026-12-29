@@ -9,7 +9,6 @@ import {
 import { ArrowLeft, Loader2, ShieldCheck } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 import { createConsentRequest } from '../lib/consent-api'
-import { findDemoPatient } from '../lib/demo-patients'
 import { canManageConsent } from '../lib/roles'
 import { requireStaffAccess } from '../lib/staff-route'
 
@@ -40,12 +39,10 @@ const scopeOptions: {
 export const Route = createFileRoute('/consent/request')({
   validateSearch: (
     search: Record<string, unknown>,
-  ): { faydaId?: string; patientName?: string } => ({
-    ...(typeof search.faydaId === 'string' ? { faydaId: search.faydaId } : {}),
-    ...(typeof search.patientName === 'string'
+  ): { patientName?: string } =>
+    typeof search.patientName === 'string'
       ? { patientName: search.patientName }
-      : {}),
-  }),
+      : {},
   beforeLoad: () => {
     const session = requireStaffAccess()
     if (!canManageConsent(session)) {
@@ -57,15 +54,14 @@ export const Route = createFileRoute('/consent/request')({
 
 function ConsentRequestPage() {
   const navigate = useNavigate()
-  const { faydaId, patientName } = Route.useSearch()
-  const patient = findDemoPatient(faydaId)
+  const { patientName } = Route.useSearch()
   const [scope, setScope] = useState<ConsentScope>('FullHistory')
   const [purpose, setPurpose] = useState('')
   const [standing, setStanding] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const displayName = patient?.fullName ?? patientName
+  const displayName = patientName
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -136,19 +132,11 @@ function ConsentRequestPage() {
           </div>
           <div>
             <p className="font-semibold">
-              {displayName ?? 'No patient selected'}
+              {displayName ?? 'Patient'}
             </p>
-            {patient ? (
-              <p className="mt-1 text-sm text-muted-foreground">
-                Fayda {patient.faydaId} · {patient.dateOfBirth} ·{' '}
-                {patient.phone}
-              </p>
-            ) : (
-              <p className="mt-1 text-sm text-muted-foreground">
-                Return to patient search and choose a patient before sending a
-                request.
-              </p>
-            )}
+            <p className="mt-1 text-sm text-muted-foreground">
+              The patient confirms their identity when they sign in with Fayda.
+            </p>
           </div>
         </div>
       </section>
@@ -229,7 +217,7 @@ function ConsentRequestPage() {
         <div className="flex flex-wrap gap-2">
           <Button
             type="submit"
-            disabled={busy || !patient || purpose.trim().length === 0}
+            disabled={busy || purpose.trim().length === 0}
           >
             {busy ? <Loader2 className="size-4 animate-spin" /> : null}
             {busy ? 'Creating request…' : 'Send consent request'}

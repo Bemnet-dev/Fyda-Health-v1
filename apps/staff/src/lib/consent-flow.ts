@@ -8,6 +8,7 @@ export interface StoredConsentApproval {
   approvalToken: string
   patientName: string
   facilityId: string
+  facilityName?: string | null
   scope: ConsentScope
   purpose: string
   expiresAt: string
@@ -26,6 +27,7 @@ export function saveConsentApproval(
     approvalToken: prompt.approvalToken,
     patientName: prompt.patientName,
     facilityId: prompt.facilityId,
+    ...(prompt.facilityName ? { facilityName: prompt.facilityName } : {}),
     scope: prompt.scope,
     purpose: prompt.purpose ?? '',
     expiresAt: prompt.expiresAt,

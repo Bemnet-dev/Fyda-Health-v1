@@ -1,32 +1,12 @@
+import { hasRole, ROLES } from '@fyda/auth'
 import { useTranslation } from '@fyda/i18n'
 import { Button } from '@fyda/ui/components/button'
-import { Input } from '@fyda/ui/components/input'
+import { useQuery } from '@tanstack/react-query'
 import { createFileRoute, Link } from '@tanstack/react-router'
-import { CalendarDays, Search, UserPlus } from 'lucide-react'
-import { type FormEvent, useRef, useState } from 'react'
-import { ClinicFlowPanel } from '../components/front-desk/clinic-flow-panel'
-import { DoctorsPanel } from '../components/front-desk/doctors-panel'
-import { PatientDetailsPanel } from '../components/front-desk/patient-details'
-import {
-  type StageFilter,
-  StatusBoard,
-} from '../components/front-desk/status-board'
-import {
-  HUB_CARD_CLASS,
-  HUB_PILL_ACTIVE_CLASS,
-  HUB_PILL_IDLE_CLASS,
-  HUB_SHELL_CLASS,
-  HubBrandPill,
-} from '../components/hub/hub-ui'
-import {
-  createDemoFrontDeskPatients,
-  DEMO_DOCTORS_ON_DUTY,
-  DEMO_FRONT_DESK_DEFAULT_ID,
-  grantConsent,
-  lookupFrontDeskPatient,
-  PATIENT_STAGES,
-} from '../lib/front-desk-data'
+import { UserPlus } from 'lucide-react'
+import { FaydaLookup } from '../components/patients/fayda-lookup'
 import { requireFrontDesk } from '../lib/front-desk-route'
+import { getFacilityHistory, listDoctors } from '../lib/intake-api'
 import { useStaffSession } from '../lib/session'
 
 export const Route = createFileRoute('/front-desk')({
@@ -36,221 +16,108 @@ export const Route = createFileRoute('/front-desk')({
   component: FrontDeskPage,
 })
 
-type LookupError = 'invalid' | 'notFound'
+function VisitHistory({ patientId }: { patientId: string }) {
+  const { t } = useTranslation()
+  const history = useQuery({
+    queryKey: ['facility-history', patientId],
+    queryFn: () => getFacilityHistory(patientId),
+  })
 
-const STAGE_FILTERS: readonly StageFilter[] = ['all', ...PATIENT_STAGES]
-
-function FrontDeskPage() {
-  const { t, i18n } = useTranslation()
-  const session = useStaffSession()
-  const [patients, setPatients] = useState(() =>
-    createDemoFrontDeskPatients(),
-  )
-  const [selectedId, setSelectedId] = useState<string | null>(
-    DEMO_FRONT_DESK_DEFAULT_ID,
-  )
-  const [stageFilter, setStageFilter] = useState<StageFilter>('all')
-  const [faydaId, setFaydaId] = useState('')
-  const [lookupError, setLookupError] = useState<LookupError | null>(null)
-  const detailsRef = useRef<HTMLDivElement>(null)
-
-  const selectedPatient =
-    patients.find((patient) => patient.id === selectedId) ?? null
-  const facilityName = session?.facilityName ?? 'Fyda Health Central'
-  const dateLabel = new Intl.DateTimeFormat(
-    i18n.language === 'am' ? 'am-ET' : 'en-GB',
-    { weekday: 'long', day: 'numeric', month: 'long' },
-  ).format(new Date())
-
-  function scrollToDetails() {
-    detailsRef.current?.scrollIntoView({
-      behavior: 'smooth',
-      block: 'start',
-    })
+  if (history.error) {
+    return (
+      <p role="alert" className="text-sm text-red-700">
+        {history.error.message}
+      </p>
+    )
   }
-
-  function selectPatient(patientId: string) {
-    setSelectedId(patientId)
-    setLookupError(null)
-    scrollToDetails()
+  if (!history.data) {
+    return <p role="status">{t('common.loading')}</p>
   }
-
-  function handleSearch(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const result = lookupFrontDeskPatient(patients, faydaId)
-    if (!result.ok) {
-      setLookupError(result.reason)
-      return
-    }
-    setLookupError(null)
-    setSelectedId(result.patient.id)
-    scrollToDetails()
-  }
-
-  function handleGrantConsent(patientId: string) {
-    setPatients((current) => grantConsent(current, patientId))
+  if (history.data.visits.length === 0) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        {t('patientLookup.noVisits')}
+      </p>
+    )
   }
 
   return (
-    <div className={HUB_SHELL_CLASS}>
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-24 -right-16 size-72 rounded-full bg-[#D9EEFF] blur-3xl"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -bottom-24 -left-16 size-64 rounded-full bg-[#D9EEFF]/50 blur-3xl"
-      />
+    <ul className="divide-y rounded-xl border text-sm">
+      {history.data.visits.map((visit) => (
+        <li key={visit.visitId} className="flex justify-between gap-3 p-3">
+          <span>{visit.reason}</span>
+          <span className="text-muted-foreground">
+            {new Date(visit.createdAt).toLocaleDateString()} · {visit.status}
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
 
-      <div className="relative flex flex-col gap-5">
-        <header className="flex flex-col gap-4">
-          <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-            <div className="flex items-center gap-2">
-              <HubBrandPill
-                subtitle={facilityName}
-                accentClassName="bg-[#0099FF]"
-              />
-            </div>
+function Doctors() {
+  const { t } = useTranslation()
+  const doctors = useQuery({ queryKey: ['doctors'], queryFn: listDoctors })
 
-            <nav
-              aria-label={t('frontDesk.hub.stageFilter')}
-              className="flex w-fit max-w-full items-center gap-1 overflow-x-auto rounded-full border border-white bg-[#FDFDFE]/80 p-1 shadow-[0_8px_24px_rgba(0,153,255,0.06)]"
-            >
-              {STAGE_FILTERS.map((filter) => {
-                const active = filter === stageFilter
-                return (
-                  <button
-                    key={filter}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setStageFilter(filter)}
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-[#0099FF] focus-visible:outline-none ${
-                      active ? HUB_PILL_ACTIVE_CLASS : HUB_PILL_IDLE_CLASS
-                    }`}
-                  >
-                    {filter === 'all'
-                      ? t('frontDesk.hub.allStages')
-                      : t(`frontDesk.board.stages.${filter}`)}
-                  </button>
-                )
-              })}
-            </nav>
+  return (
+    <section
+      aria-labelledby="doctors-heading"
+      className="rounded-2xl border bg-card p-5 shadow-sm"
+    >
+      <h2 id="doctors-heading" className="font-semibold">
+        {t('patientLookup.doctors')}
+      </h2>
+      {doctors.error ? (
+        <p role="alert" className="text-sm text-red-700">
+          {doctors.error.message}
+        </p>
+      ) : (
+        <ul className="mt-2 space-y-1 text-sm">
+          {doctors.data?.map((doctor) => (
+            <li key={doctor.doctorId}>{doctor.fullName}</li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
 
-            <div className="flex items-center gap-2">
-              <span className="hidden items-center gap-2 rounded-full border border-white bg-[#FDFDFE]/90 px-3 py-2 text-xs font-semibold text-slate-600 shadow-[0_6px_16px_rgba(0,153,255,0.05)] xl:inline-flex">
-                <span
-                  aria-hidden="true"
-                  className="size-2 animate-pulse rounded-full bg-emerald-500"
-                />
-                {t('frontDesk.hub.live')}
-              </span>
-              <Link
-                to="/intake"
-                className="inline-flex h-10 items-center gap-2 rounded-full bg-[#0099FF] px-4 text-sm font-semibold text-[#052337] shadow-[0_10px_22px_rgba(0,153,255,0.28)] transition-colors hover:bg-[#33ADFF] focus-visible:ring-2 focus-visible:ring-[#0099FF] focus-visible:ring-offset-2 focus-visible:outline-none"
-              >
-                <UserPlus aria-hidden="true" className="size-4" />
-                <span>{t('frontDesk.search.newPatient')}</span>
-              </Link>
-            </div>
-          </div>
+function FrontDeskPage() {
+  const { t } = useTranslation()
+  const session = useStaffSession()
+  // The server only lets nurses and doctors read visit history and the doctor list.
+  const clinical =
+    hasRole(session, ROLES.Nurse) || hasRole(session, ROLES.Doctor)
 
-          <div className="flex flex-col gap-2 px-1 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <h1 className="text-3xl font-semibold tracking-tight text-slate-900">
-                {t('frontDesk.title')}
-              </h1>
-              <p className="mt-1 text-sm text-slate-600">
-                {t('frontDesk.description')}
-              </p>
-            </div>
-            <p className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 sm:text-right">
-              <CalendarDays aria-hidden="true" className="size-3.5" />
-              {facilityName} · {dateLabel}
-            </p>
-          </div>
-        </header>
+  return (
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 py-4">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-3xl font-semibold">{t('frontDesk.title')}</h1>
+          <p className="text-sm text-muted-foreground">
+            {session?.facilityName}
+          </p>
+        </div>
+        <Button asChild>
+          <Link to="/intake">
+            <UserPlus aria-hidden="true" className="size-4" />
+            {t('deskDashboard.actions.intake')}
+          </Link>
+        </Button>
+      </header>
 
-        <section
-          aria-labelledby="front-desk-search-heading"
-          className={`${HUB_CARD_CLASS} p-4 sm:p-5`}
-        >
-          <h2 id="front-desk-search-heading" className="sr-only">
-            {t('frontDesk.search.label')}
-          </h2>
-          <form onSubmit={handleSearch} className="flex flex-col gap-2.5">
-            <label
-              htmlFor="front-desk-fayda"
-              className="text-sm font-semibold text-slate-900"
-            >
-              {t('frontDesk.search.label')}
-            </label>
-            <div className="flex flex-col gap-3 sm:flex-row">
-              <Input
-                id="front-desk-fayda"
-                name="faydaId"
-                type="text"
-                inputMode="numeric"
-                autoComplete="off"
-                placeholder={t('frontDesk.search.placeholder')}
-                value={faydaId}
-                onChange={(event) => {
-                  setFaydaId(event.target.value)
-                  if (lookupError) setLookupError(null)
-                }}
-                aria-invalid={lookupError ? true : undefined}
-                aria-describedby={
-                  lookupError
-                    ? 'front-desk-fayda-hint front-desk-fayda-error'
-                    : 'front-desk-fayda-hint'
-                }
-                className="h-12 flex-1 rounded-2xl border-[#C9E0F2] bg-[#FDFDFE] px-3.5 text-base md:text-base focus-visible:border-[#0099FF] focus-visible:ring-[#0099FF]/20"
-              />
-              <Button
-                type="submit"
-                className="h-12 rounded-2xl bg-[#0099FF] px-6 text-base font-semibold text-[#052337] hover:bg-[#33ADFF]"
-              >
-                <Search aria-hidden="true" className="size-4" />
-                {t('frontDesk.search.submit')}
-              </Button>
-            </div>
-            {lookupError ? (
-              <p
-                id="front-desk-fayda-error"
-                role="alert"
-                className="text-sm font-medium text-red-700"
-              >
-                {t(`frontDesk.search.${lookupError}`)}
-              </p>
-            ) : null}
-            <p id="front-desk-fayda-hint" className="text-sm text-slate-600">
-              {t('frontDesk.search.hint')}
-            </p>
-          </form>
-        </section>
-
-        <div className="grid items-start gap-5 min-[1280px]:grid-cols-[minmax(0,1fr)_340px]">
-          <StatusBoard
-            patients={patients}
-            selectedId={selectedId}
-            stageFilter={stageFilter}
-            onSelect={selectPatient}
-          />
-          <div className="flex flex-col gap-4">
-            <DoctorsPanel
-              patients={patients}
-              doctors={DEMO_DOCTORS_ON_DUTY}
+      <FaydaLookup>
+        {(patient) =>
+          clinical ? (
+            <VisitHistory
+              key={patient.patientId}
+              patientId={patient.patientId}
             />
-            <ClinicFlowPanel patients={patients} />
-          </div>
-        </div>
+          ) : null
+        }
+      </FaydaLookup>
 
-        <div ref={detailsRef} className="scroll-mt-4">
-          <PatientDetailsPanel
-            patient={selectedPatient}
-            onGrantConsent={handleGrantConsent}
-          />
-        </div>
-      </div>
+      {clinical ? <Doctors /> : null}
     </div>
   )
 }

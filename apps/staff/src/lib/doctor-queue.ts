@@ -149,8 +149,7 @@ export function mapDoctorQueueItem(
     minutesWaiting: minutesSince(item.routedAt ?? item.createdAt, now),
     allergies: latestAllergies(visit),
     medicines: mapMedicines(history),
-    labTrends: [],
-    consentSecondsLeft: 0,
+    medicinesUnavailable: history === null,
     consentExpiresAt,
   }
 }

@@ -1,12 +1,10 @@
 import { useTranslation } from '@fyda/i18n'
 import { Input } from '@fyda/ui/components/input'
+import { useQueries, useQuery } from '@tanstack/react-query'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import {
-  BellRing,
   CheckCircle2,
-  ClipboardList,
   FilePenLine,
-  FlaskConical,
   LayoutDashboard,
   ListOrdered,
   Search,
@@ -22,20 +20,14 @@ import {
 import { LabOrderList } from '../components/lab/lab-order-list'
 import { LabResultPanel } from '../components/lab/lab-result-panel'
 import { LabSummary } from '../components/lab/lab-summary'
+import { listLabOrders } from '../lib/clinic-api'
+import { getPatient, getVisitDetail } from '../lib/doctor-visit-api'
 import {
-  addLabCorrection,
-  completedLabOrders,
-  correctionLabOrders,
-  createDemoLabOrders,
-  LAB_DEFAULT_ORDER_ID,
-  type LabOrder,
-  type LabResultEntryInput,
+  labCounts,
   type LabView,
-  labDashboardCounts,
-  notifyOrderingDoctor,
-  openLabOrders,
+  ordersForView,
   parseLabView,
-  saveLabResult,
+  resultsForOrder,
 } from '../lib/lab-data'
 import { requireLabWorkbench } from '../lib/lab-route'
 import { useStaffSession } from '../lib/session'
@@ -81,13 +73,14 @@ const LAB_VIEW_TABS: readonly {
   },
 ]
 
-function visibleOrdersForView(
-  orders: readonly LabOrder[],
-  view: LabView,
-): LabOrder[] {
-  if (view === 'completed') return completedLabOrders(orders)
-  if (view === 'corrections') return correctionLabOrders(orders)
-  return openLabOrders(orders)
+async function loadLabVisit(visitId: string, signal: AbortSignal) {
+  const detail = await getVisitDetail(visitId, signal)
+  const patient = await getPatient(detail.visit?.patientId ?? '', signal)
+  return {
+    visitId,
+    patientName: patient.fullName ?? '—',
+    results: detail.labResults ?? [],
+  }
 }
 
 function LabPage() {
@@ -95,43 +88,61 @@ function LabPage() {
   const session = useStaffSession()
   const navigate = useNavigate()
   const { view } = Route.useSearch()
-  const [orders, setOrders] = useState(() => createDemoLabOrders())
-  const [selectedId, setSelectedId] = useState<string>(LAB_DEFAULT_ORDER_ID)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState('')
 
-  const visibleOrders = visibleOrdersForView(orders, view)
+  const ordersQuery = useQuery({
+    queryKey: ['lab', 'orders'],
+    queryFn: ({ signal }) => listLabOrders(signal),
+    refetchInterval: 30_000,
+  })
+  const orders = ordersQuery.data ?? []
+  const visitIds = [
+    ...new Set(
+      orders
+        .filter((order) => order.status !== 'Cancelled')
+        .map((order) => order.visitId ?? ''),
+    ),
+  ]
+  const visitQueries = useQueries({
+    queries: visitIds.map((visitId) => ({
+      queryKey: ['lab', 'visit', visitId],
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        loadLabVisit(visitId, signal),
+      staleTime: 60_000,
+    })),
+  })
+  const visits = new Map(
+    visitQueries.flatMap((entry) =>
+      entry.data ? [[entry.data.visitId, entry.data] as const] : [],
+    ),
+  )
+  const patientNames = new Map(
+    [...visits.values()].map((visit) => [visit.visitId, visit.patientName]),
+  )
+  const results = [...visits.values()].flatMap((visit) => visit.results)
+
+  const needle = query.trim().toLowerCase()
+  const visibleOrders = ordersForView(orders, results, view).filter(
+    (order) =>
+      !needle ||
+      `${patientNames.get(order.visitId ?? '') ?? ''} ${order.test ?? ''}`
+        .toLowerCase()
+        .includes(needle),
+  )
   const selectedOrder =
-    visibleOrders.find((order) => order.id === selectedId) ??
+    visibleOrders.find((order) => order.orderId === selectedId) ??
     visibleOrders[0] ??
     null
-  const counts = labDashboardCounts(orders)
-  const facilityName = session?.facilityName ?? 'Fyda Health Central'
+  const selectedVisit = visits.get(selectedOrder?.visitId ?? '')
+  const facilityName = session?.facilityName ?? ''
   const dateLabel = new Intl.DateTimeFormat(
     i18n.language === 'am' ? 'am-ET' : 'en-GB',
     { weekday: 'long', day: 'numeric', month: 'long' },
   ).format(new Date())
-
-  function handleSelect(orderId: string) {
-    setSelectedId(orderId)
-    setNotice(null)
-  }
-
-  function handleSave(orderId: string, input: LabResultEntryInput) {
-    setOrders((current) => saveLabResult(current, orderId, input))
-    setNotice('lab.form.saved')
-  }
-
-  function handleNotify(orderId: string) {
-    setOrders((current) => notifyOrderingDoctor(current, orderId))
-    setNotice('lab.form.notified')
-  }
-
-  function handleAddCorrection(orderId: string, input: LabResultEntryInput) {
-    setOrders((current) => addLabCorrection(current, orderId, input))
-    setNotice('lab.finished.correctionAdded')
-  }
+  const failed =
+    ordersQuery.error ?? visitQueries.find((entry) => entry.error)?.error
 
   function toggleSearch() {
     setSearchOpen((current) => {
@@ -156,25 +167,6 @@ function LabPage() {
           <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
             <div className="flex items-center gap-2">
               <HubBrandPill subtitle={facilityName} />
-              <div
-                aria-hidden="true"
-                className="hidden items-center gap-1.5 lg:flex"
-              >
-                {(
-                  [
-                    ['orders', ClipboardList],
-                    ['lab', FlaskConical],
-                    ['alerts', BellRing],
-                  ] as const
-                ).map(([key, Icon]) => (
-                  <span
-                    key={key}
-                    className="flex size-8 items-center justify-center rounded-full border border-white bg-[#FDFDFE]/90 text-[#0077CC] shadow-[0_6px_16px_rgba(0,153,255,0.08)]"
-                  >
-                    <Icon className="size-3.5" />
-                  </span>
-                ))}
-              </div>
             </div>
 
             <nav
@@ -204,13 +196,6 @@ function LabPage() {
             </nav>
 
             <div className="flex items-center gap-2">
-              <span className="hidden items-center gap-2 rounded-full border border-white bg-[#FDFDFE]/90 px-3 py-2 text-xs font-semibold text-slate-600 shadow-[0_6px_16px_rgba(0,153,255,0.05)] xl:inline-flex">
-                <span
-                  aria-hidden="true"
-                  className="size-2 rounded-full bg-emerald-500"
-                />
-                {t('lab.hub.live')}
-              </span>
               <button
                 type="button"
                 aria-label={t('lab.hub.search')}
@@ -273,35 +258,42 @@ function LabPage() {
           ) : null}
         </header>
 
-        <LabSummary counts={counts} />
+        <LabSummary counts={labCounts(orders, results)} />
 
-        {notice ? (
+        {failed ? (
           <p
-            role="status"
-            aria-live="polite"
-            className="rounded-2xl border border-[#B8DFFF] bg-[#E6F5FF]/90 px-4 py-2.5 text-sm font-medium text-[#052337]"
+            role="alert"
+            className="rounded-2xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-900"
           >
-            {t(notice)}
+            {failed.message}
           </p>
         ) : null}
 
-        <div className="grid items-start gap-5 min-[1150px]:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
-          <LabOrderList
-            key={view}
-            view={view}
-            orders={orders}
-            selectedId={selectedOrder?.id ?? null}
-            query={query}
-            onSelect={handleSelect}
-          />
-          <LabResultPanel
-            key={selectedOrder?.id ?? 'empty'}
-            order={selectedOrder}
-            onSave={handleSave}
-            onNotify={handleNotify}
-            onAddCorrection={handleAddCorrection}
-          />
-        </div>
+        {ordersQuery.isLoading ? (
+          <p role="status" className="text-sm text-slate-600">
+            {t('common.loading')}
+          </p>
+        ) : (
+          <div className="grid items-start gap-5 min-[1150px]:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
+            <LabOrderList
+              view={view}
+              orders={visibleOrders}
+              patientNames={patientNames}
+              selectedId={selectedOrder?.orderId ?? null}
+              onSelect={setSelectedId}
+            />
+            <LabResultPanel
+              key={selectedOrder?.orderId ?? 'empty'}
+              order={selectedOrder}
+              patientName={selectedVisit?.patientName ?? '—'}
+              results={
+                selectedVisit
+                  ? resultsForOrder(results, selectedOrder?.orderId ?? '')
+                  : null
+              }
+            />
+          </div>
+        )}
       </div>
     </div>
   )

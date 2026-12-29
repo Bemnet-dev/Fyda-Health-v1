@@ -148,7 +148,6 @@ describe('mapDoctorQueueItem', () => {
       dateOfBirth: '',
       allergies: [],
       medicines: [],
-      labTrends: [],
       consentExpiresAt: null,
       minutesWaiting: 0,
     })

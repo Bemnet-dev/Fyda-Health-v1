@@ -12,7 +12,6 @@ import {
   type StoredConsentApproval,
 } from '../lib/consent-flow'
 import { formatCountdown, useCountdown } from '../lib/countdown'
-import { DEMO_FACILITIES } from '../lib/demo'
 
 const scopeLabels: Record<StoredConsentApproval['scope'], string> = {
   FullHistory: 'Full medical history',
@@ -66,9 +65,6 @@ function ApprovalContent({ approval }: { approval: StoredConsentApproval }) {
   const navigate = useNavigate()
   const [busy, setBusy] = useState<'approve' | 'decline' | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const facility = DEMO_FACILITIES.find(
-    (candidate) => candidate.id === approval.facilityId,
-  )
   const remaining = useCountdown(approval.expiresAt, () => {
     clearConsentApproval(approval.requestId)
     void navigate({
@@ -164,7 +160,7 @@ function ApprovalContent({ approval }: { approval: StoredConsentApproval }) {
 
           <div className="space-y-6 p-6 sm:p-8">
             <div className="grid gap-4 sm:grid-cols-2">
-              <Detail label="Facility" value={facility?.name ?? 'Fyda Health'} />
+              <Detail label="Facility" value={approval.facilityName ?? 'Fyda Health'} />
               <Detail
                 label="Access expires"
                 value={new Date(approval.expiresAt).toLocaleTimeString([], {
