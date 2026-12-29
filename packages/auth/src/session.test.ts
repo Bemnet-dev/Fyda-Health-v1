@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  REFRESH_LOCK_NAME,
   clearAuthSession,
   getAuthSession,
   getSignOutReason,
@@ -7,6 +8,7 @@ import {
   refreshAuthSession,
   restoreAuthSession,
   saveAuthSession,
+  signOut,
   type AuthSessionInput,
 } from './session'
 
@@ -177,6 +179,167 @@ describe('auth session', () => {
     expect(getAuthSession()).toBeNull()
     expect(getSignOutReason()).toBe('expired')
     expect(sessionStorage.length).toBe(0)
+  })
+
+  it('single-flights concurrent refresh calls', async () => {
+    saveAuthSession(makeSession())
+    let resolveResponse!: (value: Response) => void
+    const pending = new Promise<Response>((resolve) => {
+      resolveResponse = resolve
+    })
+    const fetchMock = vi.fn().mockReturnValue(pending)
+    vi.stubGlobal('fetch', fetchMock)
+
+    const first = refreshAuthSession()
+    const second = refreshAuthSession()
+
+    expect(second).toBe(first)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    resolveResponse(
+      jsonResponse(
+        makeSession({
+          refreshToken: 'refresh-token-2',
+          expiresAt: '2030-01-01T00:00:00.000Z',
+        }),
+      ),
+    )
+    const renewed = await first
+
+    expect(renewed.refreshToken).toBe('refresh-token-2')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('serializes refresh through the cross-tab exclusive lock', async () => {
+    saveAuthSession(makeSession())
+    const request = vi.fn(
+      (
+        _name: string,
+        _options: { mode: 'exclusive' },
+        callback: () => Promise<unknown>,
+      ) => callback(),
+    )
+    vi.stubGlobal('navigator', { locks: { request } })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        jsonResponse(makeSession({ refreshToken: 'refresh-token-2' })),
+      ),
+    )
+
+    await refreshAuthSession()
+
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request).toHaveBeenCalledWith(
+      REFRESH_LOCK_NAME,
+      { mode: 'exclusive' },
+      expect.any(Function),
+    )
+  })
+
+  it('keeps the old refresh token after a lost response so a retry can use the grace window', async () => {
+    saveAuthSession(makeSession({ refreshToken: 'old-refresh-token' }))
+    const refreshed = makeSession({ refreshToken: 'rotated-refresh-token' })
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError('network lost'))
+      .mockResolvedValueOnce(jsonResponse(refreshed))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(refreshAuthSession()).rejects.toThrow('network lost')
+    expect(getAuthSession()?.refreshToken).toBe('old-refresh-token')
+    expect(getAuthSession()).not.toBeNull()
+
+    const next = await refreshAuthSession()
+
+    expect(next.refreshToken).toBe('rotated-refresh-token')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    for (const call of fetchMock.mock.calls) {
+      const init = call[1] as RequestInit
+      expect(JSON.parse(String(init.body))).toEqual({
+        refreshToken: 'old-refresh-token',
+      })
+    }
+  })
+
+  it('does not resurrect a session when sign-out happens during refresh', async () => {
+    saveAuthSession(makeSession())
+    let resolveResponse!: (value: Response) => void
+    const pending = new Promise<Response>((resolve) => {
+      resolveResponse = resolve
+    })
+    vi.stubGlobal('fetch', vi.fn().mockReturnValue(pending))
+
+    const refreshing = refreshAuthSession()
+    clearAuthSession('manual')
+    resolveResponse(
+      jsonResponse(makeSession({ refreshToken: 'late-refresh-token' })),
+    )
+
+    await expect(refreshing).rejects.toThrow(
+      'The session changed while it was being refreshed.',
+    )
+    expect(getAuthSession()).toBeNull()
+    expect(getSignOutReason()).toBe('manual')
+  })
+
+  it('revokes the staff refresh token and clears memory immediately on sign-out', async () => {
+    const listener = vi.fn()
+    const unsubscribe = onAuthSessionCleared(listener)
+    saveAuthSession(makeSession())
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(null, 204))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const signingOut = signOut('manual')
+
+    expect(getAuthSession()).toBeNull()
+    expect(getSignOutReason()).toBe('manual')
+    expect(listener).toHaveBeenCalledWith('manual')
+    await signingOut
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/auth/staff/logout',
+      expect.objectContaining({ method: 'POST' }),
+    )
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit
+    expect(JSON.parse(String(init.body))).toEqual({
+      refreshToken: 'refresh-token',
+    })
+    expect(sessionStorage.length).toBe(0)
+    expect(localStorage.length).toBe(0)
+    unsubscribe()
+  })
+
+  it('clears local state even if server sign-out revocation fails', async () => {
+    saveAuthSession(makeSession())
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockRejectedValue(new TypeError('offline')),
+    )
+
+    await expect(signOut('manual')).resolves.toBeUndefined()
+
+    expect(getAuthSession()).toBeNull()
+    expect(getSignOutReason()).toBe('manual')
+  })
+
+  it('does not call the staff logout endpoint for a patient session', async () => {
+    saveAuthSession(
+      makeSession({
+        accessToken: makeToken({
+          role: 'Patient',
+          exp: futureExp,
+        }),
+        role: 'Patient',
+        refreshToken: 'patient-refresh',
+      }),
+    )
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+
+    await signOut('manual')
+
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(getAuthSession()).toBeNull()
   })
 
   it('does not restore after a reload because no storage exists', async () => {

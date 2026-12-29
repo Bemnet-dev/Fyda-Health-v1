@@ -140,39 +140,7 @@ export interface paths {
             };
         };
         put?: never;
-        /**
-         * Ingest an audit event from another module (Dev 4 Prescriptions/Pharmacy).
-         *     Matches their AuditApiClient contract exactly. Returns 202 Accepted.
-         *     Internal — no auth required for module-to-module ingest.
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": components["schemas"]["IngestAuditEventRequest"];
-                    "text/json": components["schemas"]["IngestAuditEventRequest"];
-                    "application/*+json": components["schemas"]["IngestAuditEventRequest"];
-                };
-            };
-            responses: {
-                /** @description OK */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "text/plain": components["schemas"]["AuditEventDto"];
-                        "application/json": components["schemas"]["AuditEventDto"];
-                        "text/json": components["schemas"]["AuditEventDto"];
-                    };
-                };
-            };
-        };
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3138,9 +3106,7 @@ export interface paths {
         put?: never;
         post: {
             parameters: {
-                query?: {
-                    actor?: string;
-                };
+                query?: never;
                 header?: never;
                 path: {
                     orderId: string;
@@ -3158,53 +3124,6 @@ export interface paths {
                         "text/plain": components["schemas"]["LabOrderDtoApiResponse"];
                         "application/json": components["schemas"]["LabOrderDtoApiResponse"];
                         "text/json": components["schemas"]["LabOrderDtoApiResponse"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/notifications": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Ingest a notification from another module (Dev 4 Prescriptions/Pharmacy).
-         *     Matches their NotificationApiClient contract. Internal — no auth required.
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": components["schemas"]["IngestNotificationRequest"];
-                    "text/json": components["schemas"]["IngestNotificationRequest"];
-                    "application/*+json": components["schemas"]["IngestNotificationRequest"];
-                };
-            };
-            responses: {
-                /** @description OK */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "text/plain": components["schemas"]["NotificationDto"];
-                        "application/json": components["schemas"]["NotificationDto"];
-                        "text/json": components["schemas"]["NotificationDto"];
                     };
                 };
             };
@@ -4533,7 +4452,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Facility Admin adds a new staff member. */
+        /** Facility Admin adds a new staff member to a facility (or an existing account to another facility). */
         post: {
             parameters: {
                 query?: never;
@@ -4579,7 +4498,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Super Admin verifies (approves/rejects) a staff member. */
+        /** Super Admin verifies (approves/rejects) a staff membership. */
         post: {
             parameters: {
                 query?: never;
@@ -4623,10 +4542,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a single staff member by ID. */
+        /** Get a single staff member by account ID. Facility Admins are scoped to their own facility. */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    facilityId?: string;
+                };
                 header?: never;
                 path: {
                     staffId: string;
@@ -4659,10 +4580,12 @@ export interface paths {
                 };
             };
         };
-        /** Facility Admin updates staff profile details. */
+        /** Facility Admin updates staff profile details for a facility membership. */
         put: {
             parameters: {
-                query?: never;
+                query?: {
+                    facilityId?: string;
+                };
                 header?: never;
                 path: {
                     staffId: string;
@@ -4705,10 +4628,12 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Update a staff member's role (FR-305). */
+        /** Update a staff member's facility-scoped role(s) (FR-305). */
         put: {
             parameters: {
-                query?: never;
+                query?: {
+                    facilityId?: string;
+                };
                 header?: never;
                 path: {
                     staffId: string;
@@ -4755,7 +4680,9 @@ export interface paths {
         /** Deactivate a staff member without deleting their records (FR-306). */
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    facilityId?: string;
+                };
                 header?: never;
                 path: {
                     staffId: string;
@@ -4773,6 +4700,93 @@ export interface paths {
                         "text/plain": components["schemas"]["StaffDto"];
                         "application/json": components["schemas"]["StaffDto"];
                         "text/json": components["schemas"]["StaffDto"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/staff/{staffId}/suspend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Suspend a staff membership at a facility; existing refresh tokens are revoked. */
+        post: {
+            parameters: {
+                query?: {
+                    facilityId?: string;
+                };
+                header?: never;
+                path: {
+                    staffId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["StaffDto"];
+                        "application/json": components["schemas"]["StaffDto"];
+                        "text/json": components["schemas"]["StaffDto"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/staff/{staffId}/temporary-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Interim onboarding fallback: issue a single-use temporary password valid for 24 hours.
+         *     It must be changed before login and is shown exactly once in this response.
+         */
+        post: {
+            parameters: {
+                query?: {
+                    facilityId?: string;
+                };
+                header?: never;
+                path: {
+                    staffId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["TemporaryPasswordResponseDTO"];
+                        "application/json": components["schemas"]["TemporaryPasswordResponseDTO"];
+                        "text/json": components["schemas"]["TemporaryPasswordResponseDTO"];
                     };
                 };
             };
@@ -4933,6 +4947,84 @@ export interface paths {
                     "application/json": components["schemas"]["StaffRefreshDTO"];
                     "text/json": components["schemas"]["StaffRefreshDTO"];
                     "application/*+json": components["schemas"]["StaffRefreshDTO"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/staff/invite/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["StaffInviteAcceptDTO"];
+                    "text/json": components["schemas"]["StaffInviteAcceptDTO"];
+                    "application/*+json": components["schemas"]["StaffInviteAcceptDTO"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/staff/temporary-password/change": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["TemporaryPasswordChangeDTO"];
+                    "text/json": components["schemas"]["TemporaryPasswordChangeDTO"];
+                    "application/*+json": components["schemas"]["TemporaryPasswordChangeDTO"];
                 };
             };
             responses: {
@@ -5477,6 +5569,7 @@ export interface components {
             /** Format: date-time */
             expiresAt: string;
             role: string | null;
+            roles?: string[] | null;
             /** Format: uuid */
             facilityId?: string | null;
             facilityName?: string | null;
@@ -5671,7 +5764,10 @@ export interface components {
         CreateStaffRequest: {
             fullName?: string | null;
             licenseNumber?: string | null;
+            /** @description Primary canonical staff role. Retained for single-role clients. */
             role?: string | null;
+            /** @description Optional complete canonical role set for multi-role staff. */
+            roles?: string[] | null;
             specialty?: string | null;
             contactPhone?: string | null;
             contactEmail?: string | null;
@@ -5879,27 +5975,6 @@ export interface components {
             message?: string | null;
             data?: components["schemas"]["FacilityHistoryDto"];
         };
-        IngestAuditEventRequest: {
-            /** Format: uuid */
-            actorId?: string | null;
-            actorRole?: string | null;
-            action?: string | null;
-            /** Format: uuid */
-            patientUserId?: string | null;
-            detail?: string | null;
-            ipAddress?: string | null;
-            source?: string | null;
-            /** Format: date-time */
-            occurredAtUtc?: string | null;
-        };
-        IngestNotificationRequest: {
-            /** Format: uuid */
-            recipientId?: string;
-            channel?: string | null;
-            title?: string | null;
-            body?: string | null;
-            sourceModule?: string | null;
-        };
         IntegrityCheckResultDto: {
             clinicalAuditChainValid?: boolean;
             /** Format: int32 */
@@ -6035,6 +6110,12 @@ export interface components {
             challengeId: string;
             /** Format: date-time */
             expiresAt: string;
+            /**
+             * @description Active facility memberships available to the staff account at this MFA step.
+             *     Multi-facility accounts must submit the selected FacilityId with the MFA code.
+             */
+            facilities?: components["schemas"]["StaffFacilityChoiceDTO"][] | null;
+            readonly requiresFacilitySelection?: boolean;
         };
         NotificationDto: {
             /** Format: uuid */
@@ -6554,16 +6635,40 @@ export interface components {
             /** Format: uuid */
             staffId?: string;
             /** Format: uuid */
+            membershipId?: string;
+            /** Format: uuid */
             facilityId?: string;
             fullName?: string | null;
             role?: string | null;
+            roles?: string[] | null;
             licenseNumber?: string | null;
             status?: string | null;
+            specialty?: string | null;
+            contactPhone?: string | null;
+            contactEmail?: string | null;
+        };
+        StaffFacilityChoiceDTO: {
+            /** Format: uuid */
+            facilityId: string;
+            facilityName: string | null;
+            facilityType: string | null;
+        };
+        StaffInviteAcceptDTO: {
+            /** Format: tel */
+            phoneNumber: string;
+            inviteCode: string;
+            newPassword: string;
         };
         StaffMfaDTO: {
             /** Format: uuid */
             challengeId: string;
             code: string;
+            /**
+             * Format: uuid
+             * @description Selected facility membership. Required when the account has more than one active
+             *     facility membership; optional when only one membership is active.
+             */
+            facilityId?: string | null;
         };
         StaffRefreshDTO: {
             refreshToken: string;
@@ -6602,6 +6707,17 @@ export interface components {
             reportUri?: string | null;
             consentGranted?: boolean | null;
         };
+        TemporaryPasswordChangeDTO: {
+            /** Format: tel */
+            phoneNumber: string;
+            temporaryPassword: string;
+            newPassword: string;
+        };
+        TemporaryPasswordResponseDTO: {
+            temporaryPassword: string | null;
+            /** Format: date-time */
+            expiresAt: string;
+        };
         UpdateAlertRequest: {
             status?: string | null;
             assignedTo?: string | null;
@@ -6639,13 +6755,24 @@ export interface components {
             specialty?: string | null;
             contactPhone?: string | null;
             contactEmail?: string | null;
+            /** Format: uuid */
+            facilityId?: string | null;
         };
         UpdateStaffRolesRequest: {
+            /** @description Primary canonical staff role. Retained for single-role clients. */
             role?: string | null;
+            roles?: string[] | null;
+            /** Format: uuid */
+            facilityId?: string | null;
         };
         VerifyStaffRequest: {
             isApproved?: boolean;
             rejectionReason?: string | null;
+            /**
+             * Format: uuid
+             * @description Required when the StaffUser has pending memberships at more than one facility.
+             */
+            facilityId?: string | null;
         };
         VisitDetailDto: {
             visit?: components["schemas"]["VisitDto"];

@@ -30,8 +30,8 @@ import {
 } from '../lib/front-desk-data'
 import { canManageConsent, hasPermission } from '../lib/roles'
 import {
-  clearSession,
   refreshStaffSession,
+  signOutSession,
   useStaffSession,
 } from '../lib/session'
 
@@ -193,7 +193,7 @@ function HomePage() {
   }
 
   function handleSignOut() {
-    clearSession('manual')
+    void signOutSession('manual')
     setError(null)
   }
 

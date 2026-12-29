@@ -41,6 +41,7 @@ import {
   getSignOutReason,
   getStaffSession,
   restoreStaffSession,
+  signOutSession,
   useStaffSession,
   type StaffSession,
 } from '../lib/session'
@@ -86,7 +87,9 @@ function RootLayout() {
     if (!session) return
     return watchIdle({
       timeoutMs: resolveIdleTimeoutMs(import.meta.env.VITE_IDLE_TIMEOUT_MS),
-      onIdle: () => clearSession('idle'),
+      onIdle: () => {
+        void signOutSession('idle')
+      },
     })
   }, [session])
 
@@ -294,7 +297,9 @@ function RootLayout() {
           session.facilityName ?? 'Signed in'
         }`,
       }}
-      onSignOut={() => clearSession('manual')}
+      onSignOut={() => {
+        void signOutSession('manual')
+      }}
     >
       <Outlet />
     </AppShell>

@@ -6,6 +6,7 @@ import {
   refreshAuthSession,
   restoreAuthSession,
   saveAuthSession,
+  signOut as signOutAuth,
   useAuthSession,
   type AuthSession,
   type AuthSessionInput,
@@ -39,6 +40,10 @@ export function saveSession(next: AuthSessionInput) {
 export function clearSession(reason: SignOutReason = 'expired') {
   clearAuthSession(reason)
   queryClient.clear()
+}
+
+export function signOutSession(reason: SignOutReason = 'manual') {
+  return signOutAuth(reason)
 }
 
 export function refreshStaffSession() {

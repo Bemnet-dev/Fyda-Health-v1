@@ -1,4 +1,4 @@
-import { clearAuthSession, useAuthSession } from '@fyda/auth'
+import { signOut, useAuthSession } from '@fyda/auth'
 import { Button } from '@fyda/ui/components/button'
 import { ForbiddenPage } from '@fyda/ui/components/error-page'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
@@ -12,7 +12,7 @@ function PortalAccessDeniedPage() {
   const session = useAuthSession()
 
   function handleSignOut() {
-    clearAuthSession('manual')
+    void signOut('manual')
     void navigate({ to: '/login', search: { reason: 'manual' } })
   }
 

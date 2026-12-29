@@ -1,32 +1,6 @@
-import {
-  GENERIC_LOGIN_ERROR,
-  canAccessApp,
-  loginWithPassword,
-  saveAuthSession,
-  submitLoginCode,
-} from '@fyda/auth'
+import { canAccessApp } from '@fyda/auth'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { Button } from '@fyda/ui/components/button'
-import {
-  CardContent,
-  CardFooter,
-  CardHeader,
-} from '@fyda/ui/components/card'
-import { Input } from '@fyda/ui/components/input'
-import {
-  LoginBrand,
-  LoginHeading,
-  LoginShell,
-  loginCodeInputClassName,
-  loginErrorClassName,
-  loginInputClassName,
-  loginNoticeClassName,
-  loginPrimaryButtonClassName,
-  loginSecondaryButtonClassName,
-} from '@fyda/ui/components/login-shell'
-import { cn } from '@fyda/ui/lib/utils'
-import { ArrowLeft, Loader2 } from 'lucide-react'
-import { type FormEvent, useState } from 'react'
+import { StaffAuthFlow } from '@fyda/ui/components/staff-auth-flow'
 
 export type LoginReason = 'required' | 'expired' | 'idle' | 'manual'
 
@@ -58,240 +32,22 @@ export const Route = createFileRoute('/login')({
   component: LoginPage,
 })
 
-type Step = 'credentials' | 'code'
-
 function LoginPage() {
   const navigate = useNavigate()
   const { reason } = Route.useSearch()
-  const [step, setStep] = useState<Step>('credentials')
-  const [phoneNumber, setPhoneNumber] = useState('')
-  const [password, setPassword] = useState('')
-  const [code, setCode] = useState('')
-  const [challengeId, setChallengeId] = useState<string | null>(null)
-  const [busy, setBusy] = useState<Step | null>(null)
-  const [error, setError] = useState<string | null>(null)
-
-  function handleCancel() {
-    setError(null)
-    if (step === 'code') {
-      setStep('credentials')
-      setChallengeId(null)
-      setCode('')
-      return
-    }
-    setPhoneNumber('')
-    setPassword('')
-  }
-
-  async function handleCredentials(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setError(null)
-    if (!phoneNumber.trim() || !password) {
-      setError(GENERIC_LOGIN_ERROR)
-      return
-    }
-
-    setBusy('credentials')
-    try {
-      const challenge = await loginWithPassword(phoneNumber, password)
-      setChallengeId(challenge.challengeId)
-      setCode('')
-      setStep('code')
-    } catch {
-      setError(GENERIC_LOGIN_ERROR)
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  async function handleCode(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setError(null)
-    if (!challengeId) {
-      setStep('credentials')
-      setError(GENERIC_LOGIN_ERROR)
-      return
-    }
-    if (!/^\d{6}$/.test(code)) {
-      setError(GENERIC_LOGIN_ERROR)
-      return
-    }
-
-    setBusy('code')
-    try {
-      const next = await submitLoginCode(challengeId, code)
-      const session = saveAuthSession(next)
-      await navigate({
-        to: canAccessApp('admin', session) ? '/' : '/access-denied',
-        replace: true,
-      })
-    } catch {
-      setError(GENERIC_LOGIN_ERROR)
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const busyNow = busy !== null
-  const reasonMessage = reason ? reasonMessages[reason] : undefined
 
   return (
-    <LoginShell footerText="Protected system administrator console">
-      <CardHeader className="space-y-4 p-6 sm:p-8 sm:pb-6">
-        <LoginBrand />
-        <LoginHeading
-          title={step === 'credentials' ? 'Login' : 'Verify your code'}
-          description={
-            step === 'code' ? (
-              <>
-                We sent a 6-digit verification code to{' '}
-                <span className="font-medium text-[#1F3A52]">
-                  {phoneNumber.trim()}
-                </span>
-                .
-              </>
-            ) : undefined
-          }
-        />
-      </CardHeader>
-
-      <CardContent className="space-y-4 px-6 pb-6 sm:px-8">
-        {reasonMessage && !error ? (
-          <p role="status" className={loginNoticeClassName}>
-            {reasonMessage}
-          </p>
-        ) : null}
-
-        {step === 'credentials' ? (
-          <form
-            id="admin-login-form"
-            className="space-y-4"
-            onSubmit={handleCredentials}
-          >
-            <div className="space-y-1.5">
-              <label
-                htmlFor="phoneNumber"
-                className="text-sm font-medium text-[#0F2740]"
-              >
-                Phone number
-              </label>
-              <Input
-                id="phoneNumber"
-                name="phoneNumber"
-                type="tel"
-                autoComplete="username"
-                placeholder="0911000006"
-                className={loginInputClassName}
-                value={phoneNumber}
-                onChange={(event) => setPhoneNumber(event.target.value)}
-                disabled={busyNow}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label
-                htmlFor="password"
-                className="text-sm font-medium text-[#0F2740]"
-              >
-                Password
-              </label>
-              <Input
-                id="password"
-                name="password"
-                type="password"
-                autoComplete="current-password"
-                placeholder="Enter your password"
-                className={loginInputClassName}
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                disabled={busyNow}
-              />
-            </div>
-            {error ? (
-              <p role="alert" className={loginErrorClassName}>
-                {error}
-              </p>
-            ) : null}
-          </form>
-        ) : (
-          <form
-            id="admin-login-form"
-            className="space-y-4"
-            onSubmit={handleCode}
-          >
-            <div className="space-y-1.5">
-              <label
-                htmlFor="verification-code"
-                className="text-sm font-medium text-[#0F2740]"
-              >
-                Verification code
-              </label>
-              <Input
-                id="verification-code"
-                name="verification-code"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={6}
-                placeholder="000000"
-                className={loginCodeInputClassName}
-                value={code}
-                onChange={(event) =>
-                  setCode(event.target.value.replace(/\D/g, '').slice(0, 6))
-                }
-                disabled={busyNow}
-                autoFocus
-              />
-            </div>
-            {error ? (
-              <p role="alert" className={loginErrorClassName}>
-                {error}
-              </p>
-            ) : null}
-          </form>
-        )}
-      </CardContent>
-
-      <CardFooter className="flex items-center gap-3 px-6 pt-0 pb-6 sm:px-8 sm:pb-8">
-        <Button
-          type="button"
-          variant="outline"
-          size="lg"
-          className={cn(loginSecondaryButtonClassName, 'flex-1')}
-          onClick={handleCancel}
-          disabled={busyNow}
-        >
-          {step === 'code' ? (
-            <>
-              <ArrowLeft aria-hidden="true" />
-              Back
-            </>
-          ) : (
-            'Cancel'
-          )}
-        </Button>
-        <Button
-          type="submit"
-          form="admin-login-form"
-          size="lg"
-          className={cn(loginPrimaryButtonClassName, 'flex-1')}
-          disabled={busyNow}
-        >
-          {busy === 'credentials' ? (
-            <>
-              <Loader2 aria-hidden="true" className="animate-spin" />
-              Signing in
-            </>
-          ) : busy === 'code' ? (
-            <>
-              <Loader2 aria-hidden="true" className="animate-spin" />
-              Verifying
-            </>
-          ) : step === 'code' ? (
-            'Verify'
-          ) : (
-            'Login'
-          )}
-        </Button>
-      </CardFooter>
-    </LoginShell>
+    <StaffAuthFlow
+      reason={reason}
+      formId="admin-login-form"
+      labels={{ footerText: 'Protected system administrator console' }}
+      reasonMessages={reasonMessages}
+      onAuthenticated={async (session) => {
+        await navigate({
+          to: canAccessApp('admin', session) ? '/' : '/access-denied',
+          replace: true,
+        })
+      }}
+    />
   )
 }

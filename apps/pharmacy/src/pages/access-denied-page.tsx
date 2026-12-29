@@ -1,8 +1,8 @@
 import {
   canAccessApp,
-  clearAuthSession,
   getCrossAppTarget,
   roleDisplayName,
+  signOut,
   useAuthSession,
 } from '@fyda/auth'
 import { useTranslation } from '@fyda/i18n'
@@ -24,7 +24,7 @@ export function AccessDeniedPage() {
   const crossAppTarget = getCrossAppTarget('pharmacy', session)
 
   function handleSignOut() {
-    clearAuthSession('manual')
+    void signOut('manual')
     void navigate({ to: '/login', search: { reason: 'manual' } })
   }
 

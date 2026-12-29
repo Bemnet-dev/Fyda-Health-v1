@@ -1,6 +1,16 @@
+import { configureApiClient } from '@fyda/api-client'
 import { useSyncExternalStore } from 'react'
-import { AuthRequestError, refreshTokens } from './api'
-import { isSessionExpired, type FacilityType, type Role } from './roles'
+import {
+  AuthRequestError,
+  logoutStaffSession,
+  refreshTokens,
+} from './api'
+import {
+  isSessionExpired,
+  ROLES,
+  type FacilityType,
+  type Role,
+} from './roles'
 import { decodeAccessToken } from './token'
 
 export interface AuthTokenResponse {
@@ -8,6 +18,7 @@ export interface AuthTokenResponse {
   tokenType?: string | null
   expiresAt: string
   role?: string | null
+  roles?: string[] | null
   facilityId?: string | null
   facilityName?: string | null
   facilityType?: string | null
@@ -38,6 +49,16 @@ export interface AuthSessionInput extends AuthTokenResponse {
 export type SignOutReason = 'required' | 'expired' | 'idle' | 'manual'
 export type AuthClearedListener = (reason: SignOutReason) => void
 
+export const REFRESH_LOCK_NAME = 'fydahealth.auth.refresh'
+
+interface LockManagerLike {
+  request<T>(
+    name: string,
+    options: { mode: 'exclusive' },
+    callback: () => Promise<T>,
+  ): Promise<T>
+}
+
 let session: AuthSession | null = null
 let refreshPromise: Promise<AuthSession> | null = null
 let signOutReason: SignOutReason = 'expired'
@@ -57,6 +78,15 @@ function subscribe(listener: () => void) {
 
 function getSnapshot() {
   return session
+}
+
+function withRefreshLock<T>(task: () => Promise<T>): Promise<T> {
+  const locks =
+    typeof navigator === 'undefined'
+      ? undefined
+      : (navigator as Navigator & { locks?: LockManagerLike }).locks
+  if (!locks?.request) return task()
+  return locks.request(REFRESH_LOCK_NAME, { mode: 'exclusive' }, task)
 }
 
 export function normalizeAuthSession(next: AuthSessionInput): AuthSession {
@@ -114,32 +144,64 @@ export function clearAuthSession(reason: SignOutReason = 'expired') {
 export function refreshAuthSession(): Promise<AuthSession> {
   if (refreshPromise) return refreshPromise
 
-  const refreshToken = session?.refreshToken
-  if (!refreshToken) {
+  if (!session?.refreshToken) {
     return Promise.reject(
       new Error('This session cannot be refreshed. Sign in again.'),
     )
   }
 
-  refreshPromise = (async () => {
+  let task: Promise<AuthSession>
+  task = withRefreshLock(async () => {
+    const activeSession = session
+    const refreshToken = activeSession?.refreshToken
+    if (!activeSession || !refreshToken) {
+      throw new Error('This session cannot be refreshed. Sign in again.')
+    }
+
     try {
       const refreshed = await refreshTokens(refreshToken)
+      if (session !== activeSession) {
+        throw new Error('The session changed while it was being refreshed.')
+      }
       return saveAuthSession({
         ...refreshed,
-        facilityId: refreshed.facilityId ?? session?.facilityId,
-        facilityName: refreshed.facilityName ?? session?.facilityName,
+        facilityId: refreshed.facilityId ?? activeSession.facilityId,
+        facilityName: refreshed.facilityName ?? activeSession.facilityName,
       })
     } catch (cause) {
       if (cause instanceof AuthRequestError && cause.status === 401) {
         clearAuthSession('expired')
       }
       throw cause
-    } finally {
-      refreshPromise = null
     }
-  })()
+  }).finally(() => {
+    if (refreshPromise === task) refreshPromise = null
+  })
 
+  refreshPromise = task
   return refreshPromise
+}
+
+/**
+ * Clears the in-memory session immediately (which also clears query caches via
+ * app listeners) and best-effort revokes the staff refresh token server-side.
+ * Patient sessions have no refresh/logout endpoint yet and are cleared locally.
+ */
+export async function signOut(reason: SignOutReason = 'manual'): Promise<void> {
+  const current = session
+  const refreshToken = current?.refreshToken
+  const isPatientSession =
+    current?.roles.length === 1 && current.roles[0] === ROLES.Patient
+
+  clearAuthSession(reason)
+
+  if (!refreshToken || isPatientSession) return
+
+  try {
+    await logoutStaffSession(refreshToken)
+  } catch {
+    // Local sign-out already happened; revocation is best-effort.
+  }
 }
 
 export async function restoreAuthSession(): Promise<AuthSession | null> {
@@ -150,3 +212,9 @@ export async function restoreAuthSession(): Promise<AuthSession | null> {
   }
   return session
 }
+
+configureApiClient({
+  getAccessToken: () => session?.accessToken ?? null,
+  getTokenType: () => session?.tokenType ?? 'Bearer',
+  refreshSession: refreshAuthSession,
+})

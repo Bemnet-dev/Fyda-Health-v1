@@ -1,4 +1,4 @@
-import { clearAuthSession, useAuthSession } from '@fyda/auth'
+import { signOut, useAuthSession } from '@fyda/auth'
 import { useTranslation } from '@fyda/i18n'
 import { Button } from '@fyda/ui/components/button'
 import { ForbiddenPage } from '@fyda/ui/components/error-page'
@@ -14,7 +14,7 @@ function AdminAccessDeniedPage() {
   const session = useAuthSession()
 
   function handleSignOut() {
-    clearAuthSession('manual')
+    void signOut('manual')
     void navigate({ to: '/login', search: { reason: 'manual' } })
   }
 

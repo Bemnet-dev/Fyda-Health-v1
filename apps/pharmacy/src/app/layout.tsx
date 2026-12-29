@@ -1,7 +1,7 @@
 import {
-  clearAuthSession,
   getSignOutReason,
   roleDisplayName,
+  signOut,
   useAuthSession,
 } from '@fyda/auth'
 import { useTranslation } from '@fyda/i18n'
@@ -118,7 +118,9 @@ export function PharmacyLayout({ children }: { children: ReactNode }) {
           session.facilityName ?? t('pharmacy.signedIn')
         }`,
       }}
-      onSignOut={() => clearAuthSession('manual')}
+      onSignOut={() => {
+        void signOut('manual')
+      }}
     >
       <div className={PHARMACY_HUB_SHELL_CLASS}>{children}</div>
     </AppShell>

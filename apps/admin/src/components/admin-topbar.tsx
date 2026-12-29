@@ -1,4 +1,4 @@
-import { clearAuthSession, useAuthSession } from '@fyda/auth'
+import { signOut as endSession, useAuthSession } from '@fyda/auth'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useTranslation } from '@fyda/i18n'
 import {
@@ -57,7 +57,7 @@ function AdminTopbar() {
 
   const signOut = () => {
     setOpenMenu(null)
-    clearAuthSession('manual')
+    void endSession('manual')
     void navigate({
       to: '/login',
       search: { reason: 'manual' },

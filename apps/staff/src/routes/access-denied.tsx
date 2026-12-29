@@ -3,7 +3,7 @@ import { useTranslation } from '@fyda/i18n'
 import { Button } from '@fyda/ui/components/button'
 import { ForbiddenPage } from '@fyda/ui/components/error-page'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { clearSession, useStaffSession } from '../lib/session'
+import { signOutSession, useStaffSession } from '../lib/session'
 
 const PHARMACY_APP_URL =
   (import.meta.env.VITE_PHARMACY_APP_URL as string | undefined) ??
@@ -20,7 +20,7 @@ function StaffAccessDeniedPage() {
   const target = getCrossAppTarget('staff', session)
 
   function handleSignOut() {
-    clearSession('manual')
+    void signOutSession('manual')
     void navigate({ to: '/login', search: { reason: 'manual' } })
   }
 

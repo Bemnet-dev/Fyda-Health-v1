@@ -5,6 +5,7 @@ import {
   getSignOutReason,
   isSessionExpired,
   restoreAuthSession,
+  signOut,
   useAuthSession,
 } from '@fyda/auth'
 import {
@@ -69,7 +70,9 @@ function RootLayout() {
         name: session.fullName ?? session.phoneNumber ?? 'Patient',
         detail: 'Patient',
       }}
-      onSignOut={() => clearAuthSession('manual')}
+      onSignOut={() => {
+        void signOut('manual')
+      }}
     >
       <Outlet />
     </AppShell>

@@ -1,12 +1,22 @@
 export {
   AuthRequestError,
   GENERIC_LOGIN_ERROR,
+  acceptStaffInvite,
+  changeTemporaryPassword,
+  completePasswordReset,
+  isPasswordChangeRequired,
   loginPatientWithFaydaId,
   loginWithPassword,
+  logoutStaffSession,
   refreshTokens,
+  requestPasswordReset,
   submitLoginCode,
   submitPatientLoginCode,
+  type AcceptStaffInviteInput,
+  type ChangeTemporaryPasswordInput,
+  type CompletePasswordResetInput,
   type LoginChallenge,
+  type StaffFacilityChoice,
 } from './api'
 export {
   ALL_ROLES,
@@ -33,6 +43,7 @@ export {
   type StaffRole,
 } from './roles'
 export {
+  REFRESH_LOCK_NAME,
   clearAuthSession,
   getAuthSession,
   getSignOutReason,
@@ -41,6 +52,7 @@ export {
   refreshAuthSession,
   restoreAuthSession,
   saveAuthSession,
+  signOut,
   useAuthSession,
   type AuthClearedListener,
   type AuthSession,
