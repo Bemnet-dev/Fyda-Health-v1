@@ -7,6 +7,8 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);1591</NoWarn>
     <UserSecretsId>fydahealth-api-local</UserSecretsId>
+    <!-- The web apps live in web/ and are not part of the API project. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);web/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
